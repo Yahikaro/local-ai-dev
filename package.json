@@ -1,0 +1,9 @@
+{
+  "name": "local-ai-dev",
+  "version": "0.2.0",
+  "description": "Локальная среда для работы с моделями Ollama: чат, база знаний, навыки и автономная разработка кода. Без внешних зависимостей.",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=22.13" },
+  "scripts": { "start": "node src/server.mjs --open" }
+}

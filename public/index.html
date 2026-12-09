@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local AI Dev</title>
+<link rel="stylesheet" href="/style.css">
+<script>document.documentElement.dataset.theme = localStorage.getItem('lad-theme') || 'dark';</script>
+</head>
+<body>
+<a class="skip" href="#main">К содержимому</a>
+<div class="shell">
+  <nav class="side" aria-label="Разделы">
+    <div class="brand">Local AI Dev</div>
+    <a href="#/chat" data-sec="chat"><b>Чат</b><small>Разговор с моделью, история чатов</small></a>
+    <a href="#/projects" data-sec="code"><b>Код</b><small>Проекты и задания модели</small></a>
+    <a href="#/settings" data-sec="settings"><b>Настройки</b><small>Модели, знания, навыки, права</small></a>
+    <div class="side-foot"><div id="sidefoot"></div><button class="small" id="themebtn" type="button">Светлая / тёмная тема</button></div>
+  </nav>
+  <div class="col">
+    <div id="alerts" aria-live="polite"></div>
+    <div id="subnav" class="subnav" role="tablist"></div>
+    <main id="main" tabindex="-1"></main>
+  </div>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js"></script>
+<script src="/app2.js"></script>
+</body>
+</html>
