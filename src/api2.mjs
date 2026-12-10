@@ -139,7 +139,7 @@ export function install({ R, body, need }) {
     skSearch.set(key, { t: Date.now(), d }); return { model: s0.model, maxChars, items: d };
   });
   R('POST', '/api/skills/install-repo', async (req) => {
-    const b = await body(req); need(/^[\w.-]+\/[\w.-]+$/.test(b.repo || ''), 'Некорректный репозиторий');
+    const b = await body(req); need(/^\w[\w.-]*\/\w[\w.-]*$/.test(b.repo || ''), 'Некорректный репозиторий');
     const br = String(b.branch || 'main').replace(/[^\w./-]/g, '');
     for (const p of ['SKILL.md', 'skills/SKILL.md']) {
       const url = `https://raw.githubusercontent.com/${b.repo}/${br}/${p}`;
