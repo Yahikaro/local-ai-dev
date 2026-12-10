@@ -11,11 +11,13 @@
 <a class="skip" href="#main">К содержимому</a>
 <div class="shell">
   <nav class="side" aria-label="Разделы">
-    <div class="brand">Local AI Dev</div>
-    <a href="#/chat" data-sec="chat"><b>Чат</b><small>Разговор с моделью, история чатов</small></a>
-    <a href="#/projects" data-sec="code"><b>Код</b><small>Проекты и задания модели</small></a>
-    <a href="#/settings" data-sec="settings"><b>Настройки</b><small>Модели, знания, навыки, права</small></a>
-    <div class="side-foot"><div id="sidefoot"></div><button class="small" id="themebtn" type="button">Светлая / тёмная тема</button></div>
+    <div class="side-top"><div class="brand"><svg viewBox="0 0 32 32" width="26" height="26" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="26" height="26" rx="8" stroke="currentColor" stroke-width="2"/><path d="M10 12l5 4-5 4" stroke="var(--accent)" stroke-width="2.4"/><path d="M18 21h5" stroke="currentColor" stroke-width="2.4"/></svg><span class="lbl">Local AI Dev</span></div><button id="collapse" class="ghost" type="button" aria-label="Свернуть панель" title="Свернуть панель"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button></div>
+    <div class="side-scroll" data-mode="chat">
+      <div class="switch" role="tablist" aria-label="Режим работы"><span class="thumb" aria-hidden="true"></span><button type="button" role="tab" data-m="chat" aria-label="Чат"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7l-4.5 3.5V16H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="M8 9.5h8M8 12.5h5"/></svg><span class="lbl">Чат</span></button><button type="button" role="tab" data-m="code" aria-label="Код"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 7.5 4 12l4.5 4.5"/><path d="M15.5 7.5 20 12l-4.5 4.5"/><path d="M13.2 5.5 10.8 18.5"/></svg><span class="lbl">Код</span></button></div>
+      <div class="pane" id="pane-chat"><button type="button" class="newbtn" id="newchat">+ Новый чат</button><div id="sc-chats" class="sl"></div></div>
+      <div class="pane" id="pane-code" hidden><a class="slink" href="#/projects" data-sec="code">Создать проект</a><div id="sc-projects" class="sl"></div></div>
+    </div>
+    <div class="side-foot"><a class="slink" href="#/settings" data-sec="settings"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg><span class="lbl">Настройки</span></a><div id="sidefoot" class="lbl" hidden></div><div class="lbl themebox"><label for="themesel">Тема</label><select id="themesel"><option value="dark">Графит</option><option value="light">Бумага</option><option value="cyber-dark">Cyber, тёмная</option><option value="cyber-light">Cyber, светлая</option><option value="plant">Plant</option><option value="helios">Helios</option><option value="retro-dark">Retro, тёмная</option><option value="retro-light">Retro, светлая</option><option value="custom" hidden>Импортированная</option></select></div><div id="modelstat" class="lbl modelstat" role="status"></div></div>
   </nav>
   <div class="col">
     <div id="alerts" aria-live="polite"></div>
@@ -26,5 +28,6 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/app.js"></script>
 <script src="/app2.js"></script>
+<script src="/app3.js"></script>
 </body>
 </html>

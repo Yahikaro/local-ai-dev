@@ -53,10 +53,10 @@ export function recommend(sizeBytes, info, hw) {
 export const CATALOG = [
   ['qwen3:4b', 2.5, 'chat', 'Лёгкая, для слабых видеокарт'], ['qwen3:8b', 5.2, 'chat', 'Универсальная'], ['qwen3:14b', 9.3, 'chat', 'Умнее, нужна видеопамять'],
   ['qwen3:30b-a3b', 19, 'chat', 'MoE: быстрая при большом размере, нужна RAM'], ['qwen2.5-coder:7b', 4.7, 'code', 'Для кода'], ['qwen2.5-coder:14b', 9, 'code', 'Для кода, точнее'],
-  ['qwen2.5-coder:32b', 20, 'code', 'Для кода, нужна RAM'], ['gemma3:4b', 3.3, 'chat', 'Лёгкая'], ['gemma3:12b', 8.1, 'chat', 'Хорошая для текстов'],
-  ['llama3.1:8b', 4.9, 'chat', 'Универсальная'], ['llama3.2:3b', 2, 'chat', 'Очень лёгкая'], ['nomic-embed-text', 0.3, 'embed', 'Для базы знаний (эмбеддинги)'], ['bge-m3', 1.2, 'embed', 'Для базы знаний, многоязычная'],
-].map(([name, sizeGb, kind, note]) => {
-  return { name, sizeGb, kind, note };
+  ['qwen2.5-coder:32b', 20, 'code', 'Для кода, нужна RAM', 16.4], ['gemma3:4b', 3.3, 'chat', 'Лёгкая'], ['gemma3:27b', 17, 'chat', 'Большая Gemma, нужна RAM', 4.9], ['qwen3:32b', 20, 'code', 'Лучший замер на коде среди локальных', 40.0], ['gpt-oss:120b', 65, 'code', 'Очень большая, нужна серверная память', 41.8], ['gemma3:12b', 8.1, 'chat', 'Хорошая для текстов'],
+  ['llama3.1:8b', 4.9, 'chat', 'Универсальная'], ['llama3.2:3b', 2, 'chat', 'Очень лёгкая'], ['qwen2.5vl:7b', 6, 'vision', 'Понимает изображения и скриншоты'], ['llava:7b', 4.7, 'vision', 'Лёгкая, понимает изображения'], ['deepseek-coder-v2:16b', 8.9, 'code', 'MoE для кода, быстрая'], ['nomic-embed-text', 0.3, 'embed', 'Для базы знаний (эмбеддинги)'], ['bge-m3', 1.2, 'embed', 'Для базы знаний, многоязычная'],
+].map(([name, sizeGb, kind, note, bench]) => {
+  return { name, sizeGb, kind, note, bench: bench ?? null };
 });
 export function catalogFor(hw) {
   const gpu = hw.gpu ? Math.max(0, hw.gpu.vramGb - 0.7) : 0, ram = Math.max(0, hw.ramGb - 6);

@@ -1,8 +1,33 @@
 'use strict';
 // Экраны: чат, базы знаний, навыки, модели и железо, настройки. Общие помощники берутся из app.js.
-const md = (t) => String(t).split('```').map((p, i) => (i % 2
-  ? `<pre>${esc(p.replace(/^[\w+-]*\n/, ''))}</pre>`
-  : p.split(/\n{2,}/).filter((x) => x.trim()).map((x) => `<p>${esc(x).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')}</p>`).join(''))).join('');
+const mdInline = (x) => esc(x).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<i>$2</i>').replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+const md = (t) => String(t).split('```').map((p, i) => {
+  if (i % 2) return `<pre>${esc(p.replace(/^[\w+-]*\n/, ''))}</pre>`;
+  const out = []; let list = null;
+  const close = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  for (const para of p.split(/\n{2,}/)) {
+    const lines = para.split('\n').filter((l) => l.trim()); if (!lines.length) continue;
+    if (lines.length >= 2 && lines.every((l) => /^\s*\|.*\|\s*$/.test(l))) {
+      close(); const cells = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+      const sep = /^\s*\|[\s:|-]+\|\s*$/.test(lines[1]), head = cells(lines[0]), rows = lines.slice(sep ? 2 : 1).map(cells);
+      out.push(`<div class="tbl"><table><thead><tr>${head.map((c) => `<th>${mdInline(c)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${mdInline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      continue;
+    }
+    let buf = [];
+    const flush = () => { if (buf.length) { close(); out.push(`<p>${buf.map(mdInline).join('<br>')}</p>`); buf = []; } };
+    for (const l of lines) {
+      let m;
+      if ((m = l.match(/^(#{1,4})\s+(.*)$/))) { flush(); close(); out.push(`<h${m[1].length + 2} class="mdh">${mdInline(m[2])}</h${m[1].length + 2}>`); }
+      else if ((m = l.match(/^\s*[-*]\s+(.*)$/))) { flush(); if (list !== 'ul') { close(); out.push('<ul>'); list = 'ul'; } out.push(`<li>${mdInline(m[1])}</li>`); }
+      else if ((m = l.match(/^\s*\d+[.)]\s+(.*)$/))) { flush(); if (list !== 'ol') { close(); out.push('<ol>'); list = 'ol'; } out.push(`<li>${mdInline(m[1])}</li>`); }
+      else if ((m = l.match(/^>\s?(.*)$/))) { flush(); close(); out.push(`<blockquote>${mdInline(m[1])}</blockquote>`); }
+      else if (/^---+$/.test(l.trim())) { flush(); close(); out.push('<hr>'); }
+      else buf.push(l);
+    }
+    flush(); close();
+  }
+  return out.join('');
+}).join('');
 const on = (root, fn) => { // один обработчик на экран: прежний снимается, иначе клики дублировались бы
   if (root._h) root.removeEventListener('click', root._h);
   root._h = (e) => { const b = e.target.closest('[data-a]'); if (b) { e.preventDefault(); guard(fn)(b.dataset.a, b); } };
@@ -13,15 +38,17 @@ const TEXT_EXT = /\.(txt|md|markdown|csv|json|html?|xml|ya?ml|toml|ini|log|js|mj
 
 // ---------- навигация: Чат / Код / Настройки ----------
 const SECTIONS = {
-  code: [['projects', 'Проекты'], ['queue', 'История заданий'], ['overview', 'Состояние']],
+  code: [['projects', 'Проекты'], ['overview', 'Состояние']],
   settings: [['settings', 'Общие и права'], ['models', 'Модели и железо'], ['kb', 'Базы знаний'], ['skills', 'Навыки'], ['memory', 'Память проектов'], ['usage', 'Статистика'], ['logs', 'Журнал']],
 };
 const SEC_OF = { chat: 'chat', projects: 'code', project: 'code', task: 'code', queue: 'code', overview: 'code' };
 const TAB_OF = { project: 'projects', task: 'queue' };
 window.paintNav = (name) => {
   const sec = SEC_OF[name] || 'settings', tab = TAB_OF[name] || name;
-  document.querySelectorAll('.side a').forEach((a) => a.classList.toggle('on', a.dataset.sec === sec));
-  $('#subnav').innerHTML = (SECTIONS[sec] || []).map(([k, l]) => `<a href="#/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('');
+  document.querySelectorAll('.side a[data-sec]').forEach((a) => a.classList.toggle('on', a.dataset.sec === sec));
+  const items = SECTIONS[sec] || [], lab = Object.fromEntries(items), lk = (k) => `<a href="#/${k}" class="${k === tab ? 'on' : ''}" role="menuitem">${lab[k]}</a>`;
+  const G = sec === 'settings' ? [['Приложение', ['settings', 'usage', 'logs']], ['ИИ', ['models', 'kb', 'skills']]] : null;
+  $('#subnav').innerHTML = G ? G.map(([g, ks]) => `<div class="dd"><button type="button" class="ddb ${ks.includes(tab) ? 'on' : ''}" aria-haspopup="menu" aria-expanded="false">${g}<span class="car" aria-hidden="true"></span>${ks.includes(tab) ? `<span class="cur">${lab[tab]}</span>` : ''}</button><div class="ddm" role="menu" hidden>${ks.filter((k) => lab[k]).map(lk).join('')}</div></div>`).join('') : items.map(([k]) => lk(k)).join('');
 };
 EXTRA.overview = () => views.overview();
 const installed = () => GET('/api/models').then((m) => m.models.map((x) => x.name)).catch(() => []);
@@ -31,7 +58,7 @@ const kb1 = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + ' МБ' : Math.max(
 window.attachBox = (host, { uploadUrl, removeUrl, pasteTarget, model }) => {
   const items = []; // { name, size, image, url }
   host.classList.add('attach');
-  host.innerHTML = `<div class="chips" aria-live="polite"></div><div class="att-note hint" hidden></div><label class="att-add small-btn"><input type="file" multiple hidden>Прикрепить файлы</label><span class="hint"> или перетащите сюда, или вставьте из буфера (Ctrl+V). До 8 МБ на файл.</span>`;
+  host.innerHTML = `<div class="chips" aria-live="polite"></div><div class="att-note hint" hidden></div><label class="att-add" title="Прикрепить файлы (или Ctrl+V, перетаскивание)" aria-label="Прикрепить файлы"><input type="file" multiple hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5 12.6 20a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6L15 7.4"/></svg></label>`;
   const chips = host.querySelector('.chips'), note = host.querySelector('.att-note'), inp = host.querySelector('input');
   const draw = () => {
     chips.innerHTML = items.map((f, i) => `<span class="chip">${f.url ? `<img src="${f.url}" alt="">` : ''}<span class="cn">${esc(f.name)}</span><span class="muted">${kb1(f.size)}</span><button type="button" class="x" data-i="${i}" aria-label="Убрать ${esc(f.name)}">×</button></span>`).join('');
@@ -61,12 +88,11 @@ window.attachBox = (host, { uploadUrl, removeUrl, pasteTarget, model }) => {
 };
 
 // ---------- тема ----------
-$('#themebtn').onclick = () => { const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; document.documentElement.dataset.theme = t; localStorage.setItem('lad-theme', t); };
 
 // ---------- чат ----------
 EXTRA.chat = (cid) => {
   let chats = [], chat = null, kbs = [], skills = [], msgs = [], busy = false, models = [], att = null;
-  main.innerHTML = `<h1>Чат с моделью</h1><p class="sub">Обычный разговор: вопросы, тексты, разбор кода. Файлы проектов не трогаются. Для работы с кодом в папке проекта откройте раздел «Проекты».</p><div class="chatwrap"><div class="panel chatlist" id="cl">${skel(4)}</div><div class="chatmain" id="cm"></div></div>`;
+  main.innerHTML = `<div class="chatwrap"><div class="panel chatlist" id="cl">${skel(4)}</div><div class="chatmain" id="cm"></div></div>`;
   const loadList = guard(async () => {
     chats = await GET('/api/chats');
     $('#cl').innerHTML = `<button class="primary" style="width:100%;margin-bottom:8px" data-a="new">Новый чат</button>` + (chats.length ? chats.map((c) => `<a href="#/chat/${c.id}" class="${c.id == cid ? 'on' : ''}">${esc(c.title)}</a>`).join('') : '<p class="muted">Чатов пока нет</p>');
@@ -85,9 +111,9 @@ EXTRA.chat = (cid) => {
       <div class="field"><label for="cmd" style="margin-top:0">Модель</label><select id="cmd"><option value="">По умолчанию (${esc(S.settings.chat_model || S.settings.model)})</option>${models.map((m) => `<option ${m === chat.model ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></div>
       <div class="field"><label for="csk" style="margin-top:0">Навык</label><select id="csk"><option value="">Без навыка</option>${skills.filter((s) => s.scope !== 'code').map((s) => `<option value="${s.id}" ${s.id == chat.skill_id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>
       <details class="field"><summary class="muted" style="cursor:pointer">Базы знаний (${ks.size})</summary><div class="checks panel" style="margin-top:4px">${kbs.length ? kbs.map((k) => `<label><input type="checkbox" data-kbc="${k.id}" ${ks.has(String(k.id)) ? 'checked' : ''}>${esc(k.name)}</label>`).join('') : '<span class="muted">Баз нет. Создайте в «Базы знаний».</span>'}</div></details>
-      <button class="small danger" data-a="del">Удалить чат</button></div>
+      <button class="small" data-a="export">Экспорт чата</button><button class="small danger" data-a="del">Удалить чат</button></div>
       <div class="msgs" id="msgs"></div>
-      <div id="catt"></div><div class="compose"><textarea id="ci" placeholder="Ваше сообщение модели" aria-label="Сообщение"></textarea><button class="primary" id="cs" data-a="send">Отправить</button></div>`;
+      <div class="composebox"><div id="catt"></div><textarea id="ci" rows="1" placeholder="Напишите сообщение модели" aria-label="Сообщение"></textarea><button class="primary send" id="cs" data-a="send">Отправить</button></div>`;
     att = attachBox($('#catt'), { uploadUrl: `/api/chats/${chat.id}/attach`, removeUrl: `/api/chats/${chat.id}/attach/`, pasteTarget: $('#ci'), model: () => chat.model || S.settings.chat_model || S.settings.model });
     paintMsgs(); setBusy(busy);
     $('#ci').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!busy) guard(send)(); } };
@@ -107,7 +133,8 @@ EXTRA.chat = (cid) => {
     const last = $('#msgs')?.lastElementChild; if (last && busy) { last.innerHTML = `<div class="who">Модель</div>${md(e.text)}`; $('#msgs').scrollTop = $('#msgs').scrollHeight; }
   };
   on(main, async (a) => {
-    if (a === 'new') { const r = await POST('/api/chats', {}); location.hash = '#/chat/' + r.id; }
+    if (a === 'export') { const j = await GET(`/api/chats/${chat.id}/export`); const f = document.createElement('a'); f.href = URL.createObjectURL(new Blob([JSON.stringify(j, null, 2)], { type: 'application/json' })); f.download = (chat.title || 'chat').replace(/[^\wа-яё-]+/gi, '_') + '.json'; f.click(); URL.revokeObjectURL(f.href); }
+    else if (a === 'new') { const r = await POST('/api/chats', {}); location.hash = '#/chat/' + r.id; }
     else if (a === 'del') { if (confirm('Удалить этот чат?')) { await DEL('/api/chats/' + chat.id); location.hash = '#/chat'; } }
     else if (a === 'send') await send();
     else if (a === 'stop') await POST(`/api/chats/${chat.id}/stop`);
@@ -162,6 +189,24 @@ EXTRA.skills = () => {
     skills = await GET('/api/skills');
     $('#sk').innerHTML = skills.length ? skills.map((k) => `<div class="panel"><div class="row"><b class="grow">${esc(k.name)}</b><span class="tag">${SC[k.scope]}</span><label class="sw" title="Включён"><input type="checkbox" data-a="stoggle" data-id="${k.id}" ${k.enabled ? 'checked' : ''} aria-label="Включить навык ${esc(k.name)}"><i></i></label></div><div class="muted">${esc(k.description)}</div><details style="margin-top:6px"><summary class="muted" style="cursor:pointer">Инструкции</summary><pre style="margin-top:6px">${esc(k.instructions)}</pre></details><div style="margin-top:8px"><button class="small" data-a="sedit" data-id="${k.id}">Изменить</button> <button class="small danger" data-a="sdel" data-id="${k.id}">Удалить</button></div></div>`).join('') : '<div class="empty">Навыков нет.</div>';
   });
+  const dl = document.createElement('div'); dl.className = 'panel'; dl.innerHTML = `<h2 style="margin-top:0">Скачать навык</h2><p class="hint" style="margin-top:0">Вставьте https-ссылку на файл навыка: JSON (name, description, instructions) или Markdown с заголовком name/description. Скачанный навык добавляется выключенным: прочитайте инструкции и включите сами.</p><form class="row" id="skdl"><input id="skurl" class="grow" type="url" required placeholder="https://raw.githubusercontent.com/…/SKILL.md" aria-label="Ссылка на навык"><button class="primary" type="submit">Скачать</button></form><div class="row" style="margin-top:10px"><button type="button" id="skex">Экспорт навыков в файл</button><label class="btn" style="margin:0;cursor:pointer">Импорт из файла<input type="file" id="skim" accept=".json" hidden></label></div>`;
+  (main.querySelector('.sub') || main.firstElementChild).after(dl);
+  const br = document.createElement('div'); br.className = 'panel'; br.innerHTML = '<div class="row"><div class="grow"><h2 style="margin:0">Браузер навыков</h2><p class="hint" style="margin:2px 0 0">Поиск готовых навыков на GitHub, сортировка по звёздам.</p></div><button class="primary" id="skopen" type="button">Найти навыки</button></div>';
+  dl.after(br);
+  $('#skopen').onclick = () => {
+    const ov = document.createElement('div'); ov.className = 'overlay'; ov.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="skh"><div class="row"><h2 id="skh" class="grow" style="margin:0">Браузер навыков</h2><button type="button" class="ghost" id="skx" aria-label="Закрыть">✕</button></div><div class="row" style="margin:12px 0"><input id="skq" class="grow" type="search" placeholder="Поиск: например, pdf, дизайн, тесты" aria-label="Поиск навыков"><select id="sks" style="width:auto" aria-label="Сортировка"><option value="stars">Звёзды: больше</option><option value="stars-asc">Звёзды: меньше</option><option value="new">Недавно обновлены</option></select></div><div id="skres" class="muted">Загрузка…</div></div>`;
+    document.body.appendChild(ov); let items = [], tm;
+    const close = () => { document.removeEventListener('keydown', onk, true); ov.remove(); }, onk = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onk, true); ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); }); ov.querySelector('#skx').onclick = close;
+    const paint = () => { const o = ov.querySelector('#sks').value, l = [...items].sort((x, y) => o === 'stars-asc' ? x.stars - y.stars : o === 'new' ? String(y.updated).localeCompare(String(x.updated)) : y.stars - x.stars); ov.querySelector('#skres').className = ''; ov.querySelector('#skres').innerHTML = l.map((x) => `<div class="skitem"><div class="grow"><b>${esc(x.repo)}</b> <span class="muted">★ ${x.stars.toLocaleString('ru-RU')}</span><div class="muted">${esc(x.description || 'Без описания')}</div><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Открыть на GitHub</a></div><button class="small" data-repo="${esc(x.repo)}" data-br="${esc(x.branch)}">Установить</button></div>`).join('') || '<span class="muted">Ничего не найдено</span>'; };
+    const search = guard(async () => { ov.querySelector('#skres').textContent = 'Поиск…'; try { items = await GET('/api/skills/search?q=' + encodeURIComponent(ov.querySelector('#skq').value)); paint(); } catch (e) { ov.querySelector('#skres').textContent = e.message; } });
+    ov.querySelector('#skq').oninput = () => { clearTimeout(tm); tm = setTimeout(search, 450); }; ov.querySelector('#sks').onchange = paint;
+    ov.querySelector('#skres').onclick = guard(async (e) => { const b = e.target.closest('[data-repo]'); if (!b) return; b.disabled = true; try { await POST('/api/skills/install-repo', { repo: b.dataset.repo, branch: b.dataset.br }); b.textContent = 'Установлен'; toast('Навык установлен (выключен)'); load(); } catch (er) { b.disabled = false; toast(er.message, true); } });
+    ov.querySelector('#skq').focus(); search();
+  };
+  $('#skdl').onsubmit = guard(async (e) => { e.preventDefault(); const r = await POST('/api/skills/import', { url: val('skurl') }); toast('Добавлено навыков: ' + r.added + ' (выключены, проверьте и включите)'); $('#skurl').value = ''; load(); });
+  $('#skex').onclick = () => { const blob = new Blob([JSON.stringify(skills.map(({ name, description, instructions, scope }) => ({ name, description, instructions, scope })), null, 2)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'skills.json'; a.click(); URL.revokeObjectURL(a.href); };
+  $('#skim').onchange = guard(async (e) => { const f = e.target.files[0]; if (!f) return; const j = JSON.parse(await f.text()); let n = 0; for (const x of (Array.isArray(j) ? j : [j])) { if (x.name && x.instructions) { await POST('/api/skills', { name: x.name, description: x.description || '', instructions: x.instructions, scope: x.scope || 'both', enabled: false }); n++; } } toast('Импортировано: ' + n); e.target.value = ''; load(); });
   $('#sf').onsubmit = guard(async (e) => {
     e.preventDefault(); const b = { name: val('sn'), description: val('sd'), instructions: val('si'), scope: val('ss'), enabled: val('sx') === '1' };
     if (val('sid')) await PUT('/api/skills/' + val('sid'), b); else await POST('/api/skills', b);
@@ -178,14 +223,17 @@ EXTRA.skills = () => {
 };
 
 // ---------- модели и железо ----------
+const GPU_TF = [[/5090/, 104.8], [/5080/, 56.3], [/5070 ?ti/, 43.9], [/5070/, 30.9], [/4090/, 82.6], [/4080/, 48.7], [/4070 ?ti/, 40.1], [/4070/, 29.1], [/4060 ?ti/, 22.1], [/4060/, 15.1], [/3090/, 35.6], [/3080/, 29.8], [/3070/, 20.3], [/3060 ?ti/, 16.2], [/3060/, 12.7], [/2080/, 10.1], [/2070/, 7.5], [/2060/, 6.5], [/1660/, 5.0], [/1650/, 3.0], [/1080/, 8.9], [/1070/, 6.5], [/1060/, 4.4]];
+const flops = (h) => { const g = h.gpu && GPU_TF.find(([re]) => re.test(h.gpu.name)); const cpu = (h.cores / 2) * 3.5 * 16 / 1000; return `${g ? 'видеокарта ≈ ' + g[1] + ' TFLOPS (FP32), ' : ''}процессор ≈ ${cpu.toFixed(1)} TFLOPS (грубая оценка по числу потоков)`; };
 views.models = () => {
   main.innerHTML = `<h1>Модели и железо</h1><p class="sub">Приложение определяет ваше железо и подгоняет под него контекст и лимиты. Ваши ручные настройки не пропадают: перед автоподбором они сохраняются в профиль.</p><div id="mm">${skel(6)}</div>`;
   let D = null;
+  const ctxEst = () => { const m = D && D.models.find((x) => x.name === D.active); return m ? `${m.rec.num_ctx} токенов для ${m.name} (всего у модели до ${m.maxCtx})` : 'нет активной модели'; };
   const fitTag = (f) => `<span class="fit ${f.level}" title="Нужно ≈ ${f.needGb} ГБ, доступно в видеопамяти ≈ ${f.gpuGb} ГБ">${f.text}</span>`;
   const load = guard(async () => {
     D = await GET('/api/hw'); const h = D.hw, s = S.settings, prof = D.profiles;
     $('#mm').innerHTML = `${D.ok ? '' : `<div class="panel" style="border-color:var(--bad)">${esc(D.error)}<p class="muted">Запустите Ollama и обновите страницу.</p></div>`}
-      <div class="two"><div class="panel"><h2 style="margin-top:0">Ваше железо</h2><dl class="kv"><dt>Процессор</dt><dd>${esc(h.cpu)} (${h.cores} потоков)</dd><dt>Оперативная память</dt><dd>${h.ramGb} ГБ (свободно ${h.freeRamGb} ГБ)</dd><dt>Видеокарта</dt><dd>${h.gpu ? esc(h.gpu.name) + ', ' + h.gpu.vramGb + ' ГБ видеопамяти' : 'NVIDIA не найдена: модель будет работать на процессоре'}</dd></dl>
+      <div class="two"><div class="panel"><h2 style="margin-top:0">Ваше железо</h2><dl class="kv"><dt>Процессор</dt><dd>${esc(h.cpu)} (${h.cores} потоков)</dd><dt>Оперативная память</dt><dd>${h.ramGb} ГБ (свободно ${h.freeRamGb} ГБ)</dd><dt>Вычислительная мощность</dt><dd>${esc(flops(h))}</dd><dt>Допустимый контекст</dt><dd>${esc(ctxEst())}</dd><dt>Видеокарта</dt><dd>${h.gpu ? esc(h.gpu.name) + ', ' + h.gpu.vramGb + ' ГБ видеопамяти' : 'NVIDIA не найдена: модель будет работать на процессоре'}</dd></dl>
         <p class="hint">Если всё помещается в видеопамять, ответы быстрые. Если нет, часть уходит в оперативную память и скорость падает.</p></div>
       <div class="panel"><h2 style="margin-top:0">Профили настроек</h2><p class="hint" style="margin-top:0">Профиль хранит модель, контекст, лимит ответа, температуру и размышление. Сохраните свои настройки, чтобы вернуться к ним в один клик.</p>
         <div class="row"><input id="pn" class="grow" placeholder="Название, например: Мой для кода" aria-label="Название профиля"><button class="primary" data-a="psave">Сохранить текущие</button></div>
@@ -194,10 +242,27 @@ views.models = () => {
         <div class="field"><label for="hc" style="margin-top:0">Контекст, токенов</label><input id="hc" type="number" min="2048" step="1024" value="${esc(s.num_ctx)}"></div><div class="field"><label for="hp" style="margin-top:0">Максимум в ответе</label><input id="hp" type="number" min="256" step="256" value="${esc(s.num_predict)}"></div><div class="field"><label for="ht" style="margin-top:0">Температура</label><input id="ht" type="number" min="0" max="1.5" step="0.1" value="${esc(s.temperature)}"></div></div>
         <div class="row" style="margin-top:10px"><span id="hest" class="grow muted">Оценка памяти…</span><button data-a="pmanual">Применить вручную</button></div><p class="hint">Контекст — «память» одного разговора. Не хватает контекста: ответ обрывается. Не хватает видеопамяти: модель замедляется.</p></div>` : ''}
       <h2>Установленные модели</h2>${D.models.length ? `<table><thead><tr><th>Модель</th><th>Параметры</th><th class="num">Размер</th><th>При текущем контексте</th><th>Рекомендуемый контекст</th><th></th></tr></thead><tbody>` + D.models.map((m) => `<tr><td>${esc(m.name)}${m.name === D.active ? ' <span class="tag done">активная</span>' : ''}</td><td>${esc(m.params || '')} ${esc(m.quant || '')}</td><td class="num">${gb(m.size)}</td><td>${fitTag(m.now)}</td><td>${m.rec.num_ctx}${m.rec.warn ? `<div class="hint">${esc(m.rec.warn)}</div>` : ''}</td><td class="num"><button class="small" data-a="auto" data-n="${esc(m.name)}">Подобрать и выбрать</button> ${m.name === D.active ? '' : `<button class="small" data-a="msel2" data-n="${esc(m.name)}">Выбрать</button> <button class="small danger" data-a="mdel2" data-n="${esc(m.name)}">Удалить</button>`}</td></tr>`).join('') + '</tbody></table><div style="margin-top:10px"><button data-a="unload">Выгрузить модель из памяти</button></div>' : (D.ok ? '<div class="empty">Моделей нет. Скачайте подходящую ниже.</div>' : '')}
-      <h2>Что подойдёт вашему железу</h2><table><thead><tr><th>Модель</th><th>Назначение</th><th class="num">Размер</th><th>Как пойдёт</th><th></th></tr></thead><tbody>${D.catalog.map((c) => `<tr><td>${esc(c.name)}<div class="muted">${esc(c.note)}</div></td><td>${{ chat: 'Чат', code: 'Код', embed: 'База знаний' }[c.kind]}</td><td class="num">≈ ${c.sizeGb} ГБ</td><td><span class="fit ${c.level}">${{ gpu: 'Быстро, на видеокарте', split: 'Медленнее, часть в RAM', no: 'Не потянет' }[c.level]}</span></td><td class="num">${c.level === 'no' ? '' : `<button class="small" data-a="pull" data-n="${esc(c.name)}">Скачать</button>`}</td></tr>`).join('')}</tbody></table>
+      <h2>Рекомендуемые модели</h2><label class="chk"><input type="checkbox" id="rb" ${localStorage.getItem('lad-bench') === '0' ? '' : 'checked'}> Показывать оценки качества (экспериментально: могут быть неточными)</label><div id="rec"></div><p class="hint">«Код, %» — доля решённых задач по программированию в тесте Aider polyglot (замер на 2025 год, есть не у всех моделей). Значение — среднее по всем источникам, где модель нашлась (в скобках их число; при наведении видно каждый). Данные подтягиваются из интернета. Кнопка «Проверить задачей» запускает установленную модель на заготовленной задаче (пинг-понг) и сравнивает результат с замерами. Подробные таблицы: <a href="https://aider.chat/docs/leaderboards/" target="_blank" rel="noopener noreferrer">aider.chat/docs/leaderboards</a>.</p>
       <p class="hint">Размеры ориентировочные, точный размер смотрите на ollama.com/library. Загрузка занимает место на диске.</p>
       <form class="panel" id="fpull"><label for="mn" style="margin-top:0">Другая модель из библиотеки Ollama</label><div class="row"><input id="mn" class="grow" required placeholder="например qwen3.5:9b"><button type="submit">Скачать</button></div><div id="pull" class="muted" style="margin-top:8px"></div></form>`;
     $('#fpull').onsubmit = guard(async (e) => { e.preventDefault(); await POST('/api/models/pull', { name: val('mn') }); $('#pull').textContent = 'Загрузка началась…'; });
+    const R = { kind: '', fit: '', sort: 'fit', dir: 1 }; let BM = {}; GET('/api/bench').then((b) => { BM = b.models; D.catalog.forEach((c) => { c.bench = BM[c.name] ? BM[c.name].avg : null; }); paintRec(); }).catch(() => {});
+    const KIND = { '': 'Любое', code: 'Код', chat: 'Чат', vision: 'Изображения', embed: 'База знаний' }, FIT = { '': 'Любое', gpu: 'Быстро', split: 'Медленнее', no: 'Не потянет' };
+    const menu = (key, opts) => `<span class="dd th-dd"><button type="button" class="ddb thb ${R[key] ? 'on' : ''}" aria-haspopup="menu" aria-expanded="false">${key === 'kind' ? 'Назначение' : 'Как пойдёт у вас'}${R[key] ? ': ' + opts[R[key]] : ''}<span class="car"></span></button><div class="ddm" role="menu" hidden>${Object.entries(opts).map(([k, l]) => `<a href="#" data-rf="${key}" data-v="${k}" class="${R[key] === k ? 'on' : ''}" role="menuitem">${l}</a>`).join('')}</div></span>`;
+    const sortBtn = (k, label) => `<button type="button" class="thb ${R.sort === k ? 'on' : ''}" data-rs="${k}">${label}${R.sort === k ? (R.dir > 0 ? ' ↓' : ' ↑') : ''}</button>`;
+    const paintRec = () => {
+      const rank = { gpu: 0, split: 1, no: 2 }, showB = $('#rb').checked;
+      let list = D.catalog.filter((c) => (!R.kind || c.kind === R.kind) && (!R.fit || c.level === R.fit));
+      list.sort((x, y) => R.dir * (R.sort === 'size' ? y.sizeGb - x.sizeGb : R.sort === 'bench' ? (y.bench ?? -1) - (x.bench ?? -1) : R.sort === 'name' ? x.name.localeCompare(y.name) : (rank[x.level] - rank[y.level]) || (y.sizeGb - x.sizeGb)));
+      const have = new Set(D.models.map((m) => m.name)), best = D.catalog.filter((c) => c.level !== 'no' && !have.has(c.name)).sort((x, y) => (rank[x.level] - rank[y.level]) || ((y.bench ?? 0) - (x.bench ?? 0)) || (y.sizeGb - x.sizeGb))[0];
+      $('#rec').innerHTML = `<table><thead><tr><th>${sortBtn('name', 'Модель')}</th><th>${menu('kind', KIND)}</th><th class="num">${sortBtn('size', 'Размер')}</th>${showB ? `<th class="num">${sortBtn('bench', 'Код, % (эксп.)')}</th>` : ''}<th>${menu('fit', FIT)}</th><th></th></tr></thead><tbody>${list.map((c) => `<tr><td>${esc(c.name)}${best && c.name === best.name ? ' <span class="fit gpu">лучший выбор</span>' : ''}${have.has(c.name) ? ' <span class="muted">· установлена</span>' : ''}<div class="muted">${esc(c.note)}</div></td><td>${KIND[c.kind]}</td><td class="num">≈ ${c.sizeGb} ГБ</td>${showB ? `<td class="num" title="${BM[c.name] ? BM[c.name].sources.map((x) => x.source + ': ' + x.value).join('; ') : 'Нет замеров'}">${c.bench ?? '—'}${BM[c.name] ? ` <span class="muted">(${BM[c.name].sources.length})</span>` : ''}</td>` : ''}<td><span class="fit ${c.level}">${{ gpu: 'Быстро, на видеокарте', split: 'Медленнее, часть в RAM', no: 'Не потянет' }[c.level]}</span></td><td class="num">${have.has(c.name) ? `<button class="small" data-a="trychat" data-n="${esc(c.name)}">Проверить задачей</button>` : c.level === 'no' ? '' : `<button class="small" data-a="pull" data-n="${esc(c.name)}">Скачать</button>`}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Ничего не найдено</td></tr>'}</tbody></table>`;
+    };
+    $('#rec').onclick = (e) => {
+      const f = e.target.closest('[data-rf]'), t = e.target.closest('[data-rs]');
+      if (f) { e.preventDefault(); R[f.dataset.rf] = f.dataset.v; paintRec(); }
+      else if (t) { const k = t.dataset.rs; if (R.sort === k) R.dir = -R.dir; else { R.sort = k; R.dir = 1; } paintRec(); }
+    };
+    $('#rb').onchange = () => { localStorage.setItem('lad-bench', $('#rb').checked ? '1' : '0'); paintRec(); }; paintRec();
     if ($('#hm')) { const est = guard(async () => { const f = await POST('/api/hw/estimate', { name: val('hm'), ctx: val('hc') }); $('#hest').innerHTML = `${fitTag(f)} <span class="muted">Нужно ≈ ${f.needGb} ГБ, в видеопамяти доступно ≈ ${f.gpuGb} ГБ</span>`; }); $('#hm').onchange = $('#hc').oninput = est; est(); }
   });
   on(main, async (a, b) => {
@@ -207,6 +272,7 @@ views.models = () => {
     else if (a === 'pdel') { await DEL('/api/profiles/' + b.dataset.id); }
     else if (a === 'auto') { const r = await POST('/api/hw/autotune', { name: n }); toast(`Выбрана ${n}, контекст ${r.num_ctx}. Прежние настройки сохранены в профиль.`); await loadState(); }
     else if (a === 'pmanual') { await PUT('/api/settings', { model: val('hm'), num_ctx: val('hc'), num_predict: val('hp'), temperature: val('ht') }); toast('Применено'); await loadState(); }
+    else if (a === 'trychat') { const r = await POST('/api/chats', { title: 'Проверка: ' + n, model: n }); await POST(`/api/chats/${r.id}/send`, { text: 'Сделай одним HTML-файлом браузерную игру «пинг-понг»: две ракетки, мяч, счёт, управление с клавиатуры, перезапуск по пробелу. Без внешних библиотек. Выдай готовый код.' }); location.hash = '#/chat/' + r.id; }
     else if (a === 'msel2') { await POST('/api/models/select', { name: n }); toast('Активная модель: ' + n); await loadState(); }
     else if (a === 'mdel2') { if (confirm(`Удалить модель ${n} с диска? Её придётся скачивать заново.`)) { await POST('/api/models/delete', { name: n, confirm: true }); toast('Удалено'); } }
     else if (a === 'unload') { await POST('/api/models/unload'); toast('Модель выгружена'); }
@@ -258,8 +324,8 @@ const renderSettings = (inst) => {
   };
   main.innerHTML = `<h1>Общие настройки и права</h1><p class="sub">Основное сверху в каждом разделе. Редкие параметры спрятаны под переключателем.</p>
     <div class="row" style="margin-bottom:12px"><label class="sw"><input type="checkbox" id="adv" ${localStorage.getItem('lad-adv') === '1' ? 'checked' : ''} aria-label="Показать расширенные"><i></i></label><span>Показать расширенные параметры</span></div>
-    <form id="fs">${SEC.map(([t, desc, fs], i) => `<div class="panel"><div class="row"><h2 class="grow" style="margin:0">${t}</h2><button type="button" class="small" data-a="reset" data-i="${i}">Сбросить раздел</button></div><p class="hint" style="margin-top:2px">${desc}</p>${fs.map(field).join('')}</div>`).join('')}<button class="primary" type="submit">Сохранить всё</button></form>
-    <h2>Данные</h2><div class="panel"><p class="muted">База и резервные копии: ${esc(S.dataDir)}</p><div class="row"><button data-act="backup">Сделать резервную копию базы</button><button class="danger" data-act="quit">Закрыть приложение полностью</button></div><p class="hint">Копия содержит записи приложения (проекты, задачи, память, чаты, базы знаний). Файлы проектов в неё не входят: для них есть git-контрольные точки.</p></div>`;
+    <form id="fs">${SEC.map(([t, desc, fs], i) => `<details class="fold"><summary><span class="grow">${t}</span></summary><div class="foldbody"><div class="row"><p class="hint grow" style="margin:0">${desc}</p><button type="button" class="small" data-a="reset" data-i="${i}">Сбросить раздел</button></div>${fs.map(field).join('')}</div></details>`).join('')}<button class="primary" type="submit">Сохранить всё</button></form>
+    <h2>Данные</h2><div class="panel"><div id="chatdata"></div><p class="muted">База и резервные копии: ${esc(S.dataDir)}</p><div class="row"><button data-act="backup">Сделать резервную копию базы</button><button class="danger" data-act="quit">Закрыть приложение полностью</button></div><p class="hint">Копия содержит записи приложения (проекты, задачи, память, чаты, базы знаний). Файлы проектов в неё не входят: для них есть git-контрольные точки.</p></div>`;
   const showAdv = () => main.querySelectorAll('.adv').forEach((e) => { e.hidden = !$('#adv').checked; });
   $('#adv').onchange = () => { localStorage.setItem('lad-adv', $('#adv').checked ? '1' : '0'); showAdv(); }; showAdv();
   $('#fs').onsubmit = guard(async (e) => { e.preventDefault(); const b = {}; main.querySelectorAll('[data-k]').forEach((x) => { b[x.dataset.k] = x.value; }); await PUT('/api/settings', b); toast('Сохранено'); await loadState(); });

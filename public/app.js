@@ -107,7 +107,7 @@ views.projects = () => {
 views.project = (id) => {
   let tab = sessionStorage.getItem('tab' + id) || 'tasks', p = null, fpath = '';
   main.innerHTML = skel(5);
-  const tabs = [['tasks', 'Задания'], ['spec', 'ТЗ и план'], ['kb', 'Знания'], ['files', 'Файлы'], ['git', 'Git'], ['info', 'Разбор']];
+  const tabs = [['tasks', 'Задания'], ['spec', 'ТЗ и план'], ['kb', 'Знания'], ['files', 'Файлы'], ['git', 'Git'], ['memory', 'Память'], ['info', 'Разбор']];
   async function shell() {
     p = await GET('/api/projects/' + id);
     main.innerHTML = `<div class="row"><div class="grow"><h1>${esc(p.name)}</h1><p class="sub" style="margin:0">${esc(p.path)}${p.stack ? ' · ' + esc(p.stack) : ''}</p></div>
@@ -120,14 +120,8 @@ views.project = (id) => {
   async function renderTab() {
     const el = $('#tab'); cur.update = null;
     if (tab === 'tasks') {
-      el.innerHTML = `<form class="panel" id="ft"><h2 style="margin-top:0">Новое задание для модели</h2><p class="muted" style="margin-top:0">Это режим «Код»: пишите сюда, что нужно сделать в файлах проекта. Для обычного разговора с моделью есть раздел «Чат».</p><div class="row"><div class="field" style="flex:2"><label for="tt">Коротко: что сделать</label><input id="tt" required maxlength="200" placeholder="Например: добавить страницу контактов"></div>
-        <div class="field"><label for="tp">Приоритет</label><select id="tp"><option value="0">Обычный</option><option value="5">Высокий</option><option value="-5">Низкий</option></select></div>
-        <div class="field"><label for="tr">Не раньше (необязательно)</label><input id="tr" type="datetime-local"></div></div>
-        <label for="td">Подробности</label><textarea id="td" required placeholder="Опишите задачу так, как поставили бы её разработчику: файлы, поведение, ограничения."></textarea>
-        <label for="tc">Критерии готовности (необязательно)</label><input id="tc" placeholder="Как понять, что задача выполнена">
-        <div id="tatt" style="margin-top:12px"></div><div class="row" style="margin-top:12px"><button class="primary" type="submit">Поставить в очередь</button><span class="muted">Перед задачей создаётся git-контрольная точка</span></div></form><div id="tl">${skel(3)}</div>`;
-      const tatt = attachBox($('#tatt'), { uploadUrl: `/api/projects/${id}/references`, removeUrl: `/api/projects/${id}/references/`, pasteTarget: $('#td'), model: () => S.settings.model });
-      $('#ft').onsubmit = guard(async (e) => { e.preventDefault(); const ra = val('tr'); const files = tatt.names(); tatt.clear(); await POST('/api/tasks', { project_id: +id, files, title: val('tt'), prompt: val('td'), criteria: val('tc'), priority: +val('tp'), run_after: ra ? new Date(ra).getTime() : null }); $('#ft').reset(); toast('Задача в очереди'); cur.update(); });
+      el.innerHTML = `<div class="row" style="margin-bottom:12px"><button class="primary" id="newtask" type="button">Новое задание</button><span class="muted">Режим «Код»: модель работает с файлами проекта. Для разговора есть раздел «Чат».</span></div><div id="tl">${skel(3)}</div>`;
+      $('#newtask').onclick = () => openTaskModal(id);
       cur.update = guard(async () => { $('#tl').innerHTML = taskTable((await GET('/api/tasks?project=' + id)).filter((t) => t.kind !== 'plan' || true), false); });
       cur.update();
     } else if (tab === 'spec') {
@@ -167,6 +161,17 @@ views.project = (id) => {
           <div class="panel"><h2 style="margin-top:0">История</h2>${g.log.length ? '<table><tbody>' + g.log.map(([h, w, m]) => `<tr><td><code>${h}</code></td><td>${esc(m)}<div class="muted">${esc(w)}</div></td><td class="num"><button class="small danger" data-act="rollback" data-h="${h}">Откатить</button></td></tr>`).join('') + '</tbody></table>' : '<span class="muted">Коммитов нет</span>'}</div></div><div id="df"></div>`;
       });
       cur.update();
+    } else if (tab === 'memory') {
+      el.innerHTML = `<div class="panel"><div class="row"><input id="pmq" class="grow" placeholder="Поиск по памяти проекта" aria-label="Поиск по памяти"><button id="pmgo" type="button">Найти</button></div><details style="margin-top:10px"><summary class="muted" style="cursor:pointer">Добавить заметку</summary><form id="pmf"><label for="pmt">Заголовок</label><input id="pmt" required><label for="pmb">Текст (решение, причина, договорённость)</label><textarea id="pmb"></textarea><div style="margin-top:10px"><button class="primary" type="submit">Сохранить</button></div></form></details></div><div id="pml">${skel(3)}</div><p class="hint">Итоги задач записываются сюда сами. Подходящие записи подставляются модели в контекст.</p>`;
+      const load = guard(async () => {
+        const q = new URLSearchParams({ project: id }); if (val('pmq')) q.set('q', val('pmq'));
+        const r = await GET('/api/memory?' + q);
+        $('#pml').innerHTML = r.length ? r.map((m) => `<div class="panel"><div class="row"><b class="grow">${esc(m.title)}</b><span class="muted">${fmt(m.ts)} · ${esc(m.kind)}</span><button class="small danger" data-mdel="${m.id}">В архив</button></div>${md(m.body)}</div>`).join('') : '<div class="empty">Записей пока нет.</div>';
+      });
+      $('#pmgo').onclick = load; $('#pmq').onkeydown = (e) => { if (e.key === 'Enter') load(); };
+      $('#pmf').onsubmit = guard(async (e) => { e.preventDefault(); await POST('/api/memory', { title: val('pmt'), body: val('pmb'), project_id: +id }); $('#pmf').reset(); toast('Заметка сохранена'); load(); });
+      $('#pml').onclick = guard(async (e) => { const b = e.target.closest('[data-mdel]'); if (!b) return; await DEL('/api/memory/' + b.dataset.mdel); load(); });
+      cur.update = load; load();
     } else if (tab === 'info') {
       let a = {}; try { a = JSON.parse(p.analysis || '{}'); } catch {}
       el.innerHTML = `<div class="panel"><dl class="kv"><dt>Стек</dt><dd>${esc((a.stack || []).join(', ') || 'не определён')}</dd><dt>Файлов</dt><dd>${a.files ?? '—'}</dd><dt>Типы файлов</dt><dd>${esc((a.topExt || []).map((e) => e.join(' × ')).join(', '))}</dd><dt>Точки входа</dt><dd>${esc((a.entries || []).join(', ') || '—')}</dd><dt>Документация</dt><dd>${esc((a.docs || []).join(', ') || '—')}</dd><dt>Тестовых файлов</dt><dd>${a.tests ?? '—'}${a.tests === 0 ? ' (тестов нет)' : ''}</dd><dt>TODO / FIXME</dt><dd>${a.todo ?? '—'}</dd><dt>Git</dt><dd>${a.git ? esc(`ветка ${a.git.branch}, коммитов ${a.git.commits}, несохранённых изменений ${a.git.dirty}`) : 'нет'}</dd></dl>
@@ -191,6 +196,16 @@ views.project = (id) => {
   return { update: () => cur.update && cur.update() };
 };
 
+const evHtml = (events) => {
+  if (!events.length) return '<div class="empty">Событий пока нет.</div>';
+  const out = [], names = { tool: 'вызов', result: 'результат', error: 'ошибка', info: 'система' }; let steps = [], n = 0;
+  const flush = () => { if (steps.length) { const i = n++; out.push(`<details class="steps" data-i="${i}" ${window.__stepOpen && window.__stepOpen.has(String(i)) ? 'open' : ''}><summary>Работа модели · шагов: ${steps.length}</summary>${steps.join('')}</details>`); steps = []; } };
+  for (const e of events) {
+    if (e.type === 'text') { flush(); out.push(`<div class="msg"><div class="who">Модель · ${new Date(e.ts).toLocaleTimeString('ru-RU')}</div>${md(e.text)}</div>`); }
+    else steps.push(`<div class="step ${e.type}"><span class="k">${names[e.type] || e.type}</span><pre>${esc(String(e.text).slice(0, 3000))}</pre></div>`);
+  }
+  flush(); return out.join('');
+};
 views.task = (id) => {
   main.innerHTML = skel(6);
   let data = null;
@@ -203,8 +218,8 @@ views.task = (id) => {
       <div class="two"><div class="panel"><dl class="kv"><dt>Модель</dt><dd>${esc(t.model || '—')}</dd><dt>Попытки</dt><dd>${t.attempts} из ${t.max_attempts}</dd><dt>Контрольная точка</dt><dd>${esc(t.checkpoint || 'нет')}</dd><dt>Создана</dt><dd>${fmt(t.created_at)}</dd><dt>Старт</dt><dd>${fmt(t.started_at)}</dd><dt>Завершена</dt><dd>${fmt(t.finished_at)}</dd></dl></div>
       <div class="panel"><b>Постановка</b><pre style="margin-top:6px">${esc(t.prompt)}</pre>${t.criteria ? `<div class="muted" style="margin-top:8px">Критерии: ${esc(t.criteria)}</div>` : ''}</div></div>
       ${t.error && t.status !== 'done' ? `<div class="panel" style="border-color:var(--bad)"><b style="color:var(--bad)">Ошибка</b><pre>${esc(t.error)}</pre></div>` : ''}
-      ${t.status === 'done' && t.result ? `<h2>Итог</h2><div class="panel"><pre>${esc(t.result)}</pre></div>` : ''}
-      <h2>Ход работы</h2><div id="evs">${events.length ? events.map((e) => `<div class="ev ${e.type}"><div class="k">${{ text: 'модель', tool: 'вызов', result: 'результат', error: 'ошибка', info: 'система' }[e.type] || e.type} · ${new Date(e.ts).toLocaleTimeString('ru-RU')}</div><pre>${esc(e.text)}</pre></div>`).join('') : '<div class="empty">Событий пока нет.</div>'}</div>
+      ${t.status === 'done' && t.result ? `<h2>Итог</h2><div class="panel">${md(t.result)}</div>` : ''}
+      <h2>Ход работы</h2><div id="evs">${evHtml(events)}</div>
       <div class="live" id="livebox" ${['running', 'waiting'].includes(t.status) ? '' : 'hidden'}><div class="k muted">Модель пишет…</div><pre id="live">${esc(live)}</pre></div>`;
     window.scrollTo(0, 0);
   });
@@ -342,7 +357,7 @@ async function route() {
   paintNav(name);
   cur = {}; if (!S) await loadState();
   const v = { '': views.overview, projects: views.projects, project: () => views.project(arg), task: () => views.task(arg), queue: views.queue, models: views.models, memory: views.memory, usage: views.usage, settings: views.settings, logs: views.logs }[name] || (EXTRA[name] && (() => EXTRA[name](arg)));
-  const r = (v || views.overview)(); Object.assign(cur, { update: cur.update || r.update, live: cur.live || r.live });
+  const r = (v || views.overview)(); if (name === 'settings' && window.themeDataPanel) { const add = () => window.themeDataPanel(); add(); setTimeout(add, 400); setTimeout(add, 1200); } Object.assign(cur, { update: cur.update || r.update, live: cur.live || r.live });
   main.focus({ preventScroll: true });
 }
 window.addEventListener('hashchange', route);
