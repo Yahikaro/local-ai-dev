@@ -130,12 +130,13 @@ export function install({ R, body, need }) {
   const skSearch = new Map();
   R('GET', '/api/skills/search', async (req) => {
     const q = (new URL(req.url, 'http://x').searchParams.get('q') || '').trim().slice(0, 80), key = q.toLowerCase();
-    const hit = skSearch.get(key); if (hit && Date.now() - hit.t < 600e3) return hit.d;
+    const s0 = getSettings(), maxChars = Math.round((+s0.num_ctx || 8192) * 4 * 0.15), hit = skSearch.get(key); if (hit && Date.now() - hit.t < 600e3) return { model: s0.model, maxChars, items: hit.d };
     const query = encodeURIComponent((q ? q + ' ' : '') + 'claude skills in:name,description,topics');
     const r = await fetch(`https://api.github.com/search/repositories?q=${query}&sort=stars&order=desc&per_page=30`, { headers: { 'user-agent': 'local-ai-dev', accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(15000) });
     need(r.ok, r.status === 403 ? 'Лимит запросов GitHub, подождите минуту' : 'GitHub ответил ' + r.status);
     const j = await r.json(), d = (j.items || []).map((x) => ({ repo: x.full_name, description: x.description || '', stars: x.stargazers_count, branch: x.default_branch, url: x.html_url, updated: x.pushed_at }));
-    skSearch.set(key, { t: Date.now(), d }); return d;
+    await Promise.all(d.map(async (x) => { try { const rr = await fetch(`https://raw.githubusercontent.com/${x.repo}/${x.branch}/SKILL.md`, { signal: AbortSignal.timeout(6000) }); if (rr.ok) { const t = await rr.text(); x.skill = true; x.size = t.length; x.heavy = /mcp__|bash tool|computer[ -]use|str_replace_based/i.test(t); } } catch {} }));
+    skSearch.set(key, { t: Date.now(), d }); return { model: s0.model, maxChars, items: d };
   });
   R('POST', '/api/skills/install-repo', async (req) => {
     const b = await body(req); need(/^[\w.-]+\/[\w.-]+$/.test(b.repo || ''), 'Некорректный репозиторий');
