@@ -357,3 +357,4 @@ th { position: relative; }
 /* чат: список баз знаний не сдвигает страницу */
 details.field { position: relative; }
 details.field > .checks { position: absolute; z-index: 20; top: 100%; left: 0; min-width: 240px; max-height: 260px; overflow: auto; }
+.fit.warn { color: var(--warn); border-color: var(--warn); border-radius: 999px; }
