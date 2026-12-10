@@ -26,12 +26,46 @@ window.paintNav = (name) => {
 EXTRA.overview = () => views.overview();
 const installed = () => GET('/api/models').then((m) => m.models.map((x) => x.name)).catch(() => []);
 
+// ---------- вложения: чипы, вставка Ctrl+V, перетаскивание, выбор файлов ----------
+const kb1 = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + ' МБ' : Math.max(1, Math.round(n / 1024)) + ' КБ');
+window.attachBox = (host, { uploadUrl, removeUrl, pasteTarget, model }) => {
+  const items = []; // { name, size, image, url }
+  host.classList.add('attach');
+  host.innerHTML = `<div class="chips" aria-live="polite"></div><div class="att-note hint" hidden></div><label class="att-add small-btn"><input type="file" multiple hidden>Прикрепить файлы</label><span class="hint"> или перетащите сюда, или вставьте из буфера (Ctrl+V). До 8 МБ на файл.</span>`;
+  const chips = host.querySelector('.chips'), note = host.querySelector('.att-note'), inp = host.querySelector('input');
+  const draw = () => {
+    chips.innerHTML = items.map((f, i) => `<span class="chip">${f.url ? `<img src="${f.url}" alt="">` : ''}<span class="cn">${esc(f.name)}</span><span class="muted">${kb1(f.size)}</span><button type="button" class="x" data-i="${i}" aria-label="Убрать ${esc(f.name)}">×</button></span>`).join('');
+  };
+  const checkVision = guard(async () => {
+    if (!items.some((f) => f.image)) { note.hidden = true; return; }
+    const m = typeof model === 'function' ? model() : model, r = await GET('/api/vision' + (m ? '?model=' + encodeURIComponent(m) : ''));
+    note.hidden = r.vision; note.textContent = r.vision ? '' : `Модель «${r.model}» не умеет смотреть изображения: картинка сохранится, но модель её не увидит. Выберите модель со зрением (qwen2.5vl, gemma3, llava).`;
+  });
+  const toB64 = (f) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('Не удалось прочитать ' + f.name)); r.readAsDataURL(f); });
+  const add = guard(async (files) => {
+    for (const f of files) {
+      if (f.size > 8 * 1048576) { toast(`«${f.name}» больше 8 МБ, пропущен`, true); continue; }
+      if (items.length >= 10) { toast('Не больше 10 файлов за раз', true); break; }
+      const r = await POST(uploadUrl, { name: f.name || 'вставка.png', data: await toB64(f) });
+      items.push({ ...r, url: r.image ? URL.createObjectURL(f) : '' });
+    }
+    draw(); checkVision();
+  });
+  inp.onchange = () => { add([...inp.files]); inp.value = ''; };
+  chips.onclick = guard(async (e) => { const b = e.target.closest('.x'); if (!b) return; const f = items.splice(+b.dataset.i, 1)[0]; if (f.url) URL.revokeObjectURL(f.url); await DEL(removeUrl + encodeURIComponent(f.name)); draw(); checkVision(); });
+  ['dragenter', 'dragover'].forEach((ev) => host.addEventListener(ev, (e) => { e.preventDefault(); host.classList.add('drop'); }));
+  ['dragleave', 'drop'].forEach((ev) => host.addEventListener(ev, () => host.classList.remove('drop')));
+  host.addEventListener('drop', (e) => { e.preventDefault(); add([...e.dataTransfer.files]); });
+  if (pasteTarget) pasteTarget.addEventListener('paste', (e) => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); add(fs); } });
+  return { names: () => items.map((f) => f.name), clear: () => { items.forEach((f) => f.url && URL.revokeObjectURL(f.url)); items.length = 0; draw(); note.hidden = true; }, count: () => items.length };
+};
+
 // ---------- тема ----------
 $('#themebtn').onclick = () => { const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; document.documentElement.dataset.theme = t; localStorage.setItem('lad-theme', t); };
 
 // ---------- чат ----------
 EXTRA.chat = (cid) => {
-  let chats = [], chat = null, kbs = [], skills = [], msgs = [], busy = false, models = [];
+  let chats = [], chat = null, kbs = [], skills = [], msgs = [], busy = false, models = [], att = null;
   main.innerHTML = `<h1>Чат с моделью</h1><p class="sub">Обычный разговор: вопросы, тексты, разбор кода. Файлы проектов не трогаются. Для работы с кодом в папке проекта откройте раздел «Проекты».</p><div class="chatwrap"><div class="panel chatlist" id="cl">${skel(4)}</div><div class="chatmain" id="cm"></div></div>`;
   const loadList = guard(async () => {
     chats = await GET('/api/chats');
@@ -40,7 +74,7 @@ EXTRA.chat = (cid) => {
   const bubble = (m) => {
     let meta = {}; try { meta = JSON.parse(m.meta || '{}'); } catch {}
     const info = m.role === 'assistant' ? [meta.model, meta.tps ? meta.tps + ' ток/с' : '', meta.cont ? `дописано автоматически: ${meta.cont}` : '', meta.truncated ? 'ответ обрезан лимитом' : ''].filter(Boolean).join(' · ') : '';
-    return `<div class="msg ${m.role}"><div class="who">${m.role === 'user' ? 'Вы' : 'Модель'}${info ? ' · ' + esc(info) : ''}</div>${md(m.content)}${meta.sources?.length ? `<div class="src">Источники: ${meta.sources.map(esc).join(', ')}</div>` : ''}</div>`;
+    return `<div class="msg ${m.role}"><div class="who">${m.role === 'user' ? 'Вы' : 'Модель'}${info ? ' · ' + esc(info) : ''}</div>${md(m.content)}${meta.files?.length ? `<div class="chips">${meta.files.map((n) => `<span class="chip"><span class="cn">${esc(n)}</span></span>`).join('')}</div>` : ''}${meta.notes?.length ? `<div class="hint" style="color:var(--warn)">${meta.notes.map(esc).join('<br>')}</div>` : ''}${meta.sources?.length ? `<div class="src">Источники: ${meta.sources.map(esc).join(', ')}</div>` : ''}</div>`;
   };
   const paintMsgs = () => { const el = $('#msgs'); if (!el) return; el.innerHTML = msgs.length ? msgs.map(bubble).join('') : '<div class="empty">Напишите первое сообщение внизу. Enter отправляет, Shift+Enter переносит строку.</div>'; el.scrollTop = el.scrollHeight; };
   const setBusy = (b) => { busy = b; const s = $('#cs'); if (s) { s.textContent = b ? 'Остановить' : 'Отправить'; s.dataset.a = b ? 'stop' : 'send'; } };
@@ -53,7 +87,8 @@ EXTRA.chat = (cid) => {
       <details class="field"><summary class="muted" style="cursor:pointer">Базы знаний (${ks.size})</summary><div class="checks panel" style="margin-top:4px">${kbs.length ? kbs.map((k) => `<label><input type="checkbox" data-kbc="${k.id}" ${ks.has(String(k.id)) ? 'checked' : ''}>${esc(k.name)}</label>`).join('') : '<span class="muted">Баз нет. Создайте в «Базы знаний».</span>'}</div></details>
       <button class="small danger" data-a="del">Удалить чат</button></div>
       <div class="msgs" id="msgs"></div>
-      <div class="compose"><textarea id="ci" placeholder="Ваше сообщение модели" aria-label="Сообщение"></textarea><button class="primary" id="cs" data-a="send">Отправить</button></div>`;
+      <div id="catt"></div><div class="compose"><textarea id="ci" placeholder="Ваше сообщение модели" aria-label="Сообщение"></textarea><button class="primary" id="cs" data-a="send">Отправить</button></div>`;
+    att = attachBox($('#catt'), { uploadUrl: `/api/chats/${chat.id}/attach`, removeUrl: `/api/chats/${chat.id}/attach/`, pasteTarget: $('#ci'), model: () => chat.model || S.settings.chat_model || S.settings.model });
     paintMsgs(); setBusy(busy);
     $('#ci').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!busy) guard(send)(); } };
     $('#cmd').onchange = guard(async () => { await PUT('/api/chats/' + chat.id, { model: val('cmd') }); chat.model = val('cmd'); });
@@ -61,10 +96,10 @@ EXTRA.chat = (cid) => {
     $('#cm').onchange = guard(async (e) => { if (!e.target.dataset.kbc) return; const v = [...$('#cm').querySelectorAll('[data-kbc]:checked')].map((c) => c.dataset.kbc).join(','); await PUT('/api/chats/' + chat.id, { kb_ids: v }); chat.kb_ids = v; });
   };
   const send = async () => {
-    const t = val('ci').trim(); if (!t) return;
-    $('#ci').value = ''; msgs.push({ role: 'user', content: t }); msgs.push({ role: 'assistant', content: '' }); paintMsgs();
+    const t = val('ci').trim(), files = att ? att.names() : []; if (!t && !files.length) return;
+    $('#ci').value = ''; if (att) att.clear(); msgs.push({ role: 'user', content: t || '(см. вложения)', meta: JSON.stringify({ files }) }); msgs.push({ role: 'assistant', content: '' }); paintMsgs();
     $('#msgs').lastElementChild.classList.add('typing'); setBusy(true);
-    await POST(`/api/chats/${chat.id}/send`, { text: t });
+    await POST(`/api/chats/${chat.id}/send`, { text: t, files });
   };
   window.onChatEvent = (e) => {
     if (!chat || e.chat_id !== chat.id) return;

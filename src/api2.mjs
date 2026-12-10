@@ -3,7 +3,9 @@ import { all, get, run, getSettings, setSetting, emit, DATA } from './db.mjs';
 import { oget, opost, pullStream } from './sys.mjs';
 import * as hw from './hw.mjs';
 import * as kb from './kb.mjs';
-import { sendChat, stopChat, chatBusy } from './chat.mjs';
+import { sendChat, stopChat, chatBusy, chatDir } from './chat.mjs';
+import path from 'node:path';
+import { saveFile, removeFile, hasVision } from './attach.mjs';
 
 export function install({ R, body, need }) {
   setTimeout(() => hw.syncModel(), 1500); setInterval(() => hw.syncModel(), 30000).unref();
@@ -45,7 +47,12 @@ export function install({ R, body, need }) {
     emit('change', { what: 'chats' }); return { ok: true };
   });
   R('DELETE', '/api/chats/:id', (_q, _r, { id }) => { stopChat(id); run('DELETE FROM chat_messages WHERE chat_id=?', id); run('DELETE FROM chats WHERE id=?', id); emit('change', { what: 'chats' }); return { ok: true }; });
-  R('POST', '/api/chats/:id/send', async (req, _r, { id }) => { const b = await body(req); need(b.text && String(b.text).trim(), 'Пустое сообщение'); await sendChat(+id, String(b.text)); return { ok: true }; });
+  R('POST', '/api/chats/:id/send', async (req, _r, { id }) => { const b = await body(req); need((b.text && String(b.text).trim()) || (b.files || []).length, 'Пустое сообщение'); await sendChat(+id, String(b.text || '(см. вложения)'), b.files || []); return { ok: true }; });
+  R('POST', '/api/chats/:id/attach', async (req, _r, { id }) => { row('chats', id, 'Чат не найден'); const b = await body(req); need(b.name && b.data, 'Нужны имя и данные'); return saveFile(chatDir(id), b.name, b.data); });
+  R('DELETE', '/api/chats/:id/attach/:name', (_q, _r, { id, name }) => { removeFile(chatDir(id), decodeURIComponent(name)); return { ok: true }; });
+  R('POST', '/api/projects/:id/references', async (req, _r, { id }) => { const p = row('projects', id, 'Проект не найден'); const b = await body(req); need(b.name && b.data, 'Нужны имя и данные'); return saveFile(path.join(p.path, 'references'), b.name, b.data); });
+  R('DELETE', '/api/projects/:id/references/:name', (_q, _r, { id, name }) => { const p = row('projects', id, 'Проект не найден'); removeFile(path.join(p.path, 'references'), decodeURIComponent(name)); return { ok: true }; });
+  R('GET', '/api/vision', async (req) => { const m = new URL(req.url, 'http://x').searchParams.get('model') || getSettings().model; return { model: m, vision: await hasVision(m) }; });
   R('POST', '/api/chats/:id/stop', (_q, _r, { id }) => { stopChat(id); return { ok: true }; });
 
   // ---- базы знаний ----

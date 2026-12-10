@@ -13,7 +13,7 @@ const PORT = +(process.env.LAD_PORT || 7471);
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 const J = (res, data, code = 200) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
-const body = (req) => new Promise((ok, no) => { let b = ''; req.on('data', (d) => { b += d; if (b.length > 8e6) no(new Error('Слишком большой запрос')); }); req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch { no(new Error('Некорректный JSON')); } }); });
+const body = (req) => new Promise((ok, no) => { let b = ''; req.on('data', (d) => { b += d; if (b.length > 14e6) no(new Error('Слишком большой запрос')); }); req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch { no(new Error('Некорректный JSON')); } }); });
 const need = (c, m) => { if (!c) { const e = new Error(m); e.code = 400; throw e; } };
 const proj = (id) => { const p = get('SELECT * FROM projects WHERE id=?', id); need(p, 'Проект не найден'); return p; };
 const safe = (p, rel) => { const full = path.resolve(p.path, rel || '.'); const r = path.relative(p.path, full); need(!r.startsWith('..') && !path.isAbsolute(r), 'Путь вне проекта'); return full; };
@@ -116,8 +116,10 @@ R('GET', '/api/tasks', (req) => {
 });
 R('POST', '/api/tasks', async (req) => {
   const b = await body(req); proj(b.project_id); need(b.title && b.prompt, 'Нужны название и описание задачи');
+  const refs = (b.files || []).map((f) => path.basename(String(f))).slice(0, 20);
+  const prompt = String(b.prompt) + (refs.length ? '\n\nРеференсы от пользователя (папка references/ в проекте):\n' + refs.map((f) => `- references/${f}`).join('\n') : '');
   const id = run('INSERT INTO tasks(project_id,title,prompt,criteria,priority,max_attempts,run_after,model,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
-    b.project_id, String(b.title).slice(0, 200), String(b.prompt), String(b.criteria || ''), +b.priority || 0, +b.max_attempts || 2, b.run_after || null, b.model || '', b.draft ? 'draft' : 'queued', Date.now()).lastInsertRowid;
+    b.project_id, String(b.title).slice(0, 200), prompt, String(b.criteria || ''), +b.priority || 0, +b.max_attempts || 2, b.run_after || null, b.model || '', b.draft ? 'draft' : 'queued', Date.now()).lastInsertRowid;
   emit('change', { what: 'tasks' }); tick(); return { id: Number(id) };
 });
 R('GET', '/api/tasks/:id', (_q, _r, { id }) => {

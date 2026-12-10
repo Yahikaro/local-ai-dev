@@ -7,6 +7,7 @@ import { chatStream, ensureSingleModel, checkpoint, resourceProblem, walk } from
 import { checkProject } from './check.mjs';
 import { streamChat, fitContext, budgetFor, modelOptions } from './llm.mjs';
 import { kbContext } from './kb.mjs';
+import { build as buildFiles } from './attach.mjs';
 
 const clip = (s, n = 8000) => (s.length > n ? s.slice(0, n) + `\n…[обрезано, всего ${s.length} симв.]` : s);
 const evt = (task_id, type, text) => {
@@ -263,6 +264,13 @@ async function runTask(task) {
         { role: 'system', content: systemPrompt(project, task, kbText) },
         { role: 'user', content: task.prompt + (task.criteria ? `\n\nКритерии готовности:\n${task.criteria}` : '') },
       ];
+      const refs = [...task.prompt.matchAll(/^- references\/(.+)$/gm)].map((m) => m[1].trim());
+      if (refs.length) {
+        const b = await buildFiles(path.join(project.path, 'references'), refs, task.model);
+        if (b.text) messages[1].content += '\n\nСодержимое текстовых референсов:\n' + b.text;
+        if (b.images.length) messages[1].images = b.images;
+        for (const n of b.notes) evt(task.id, 'info', n);
+      }
     }
     const maxSteps = +s.max_steps;
     for (let step = 0; step < maxSteps; step++) {

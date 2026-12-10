@@ -125,8 +125,9 @@ views.project = (id) => {
         <div class="field"><label for="tr">Не раньше (необязательно)</label><input id="tr" type="datetime-local"></div></div>
         <label for="td">Подробности</label><textarea id="td" required placeholder="Опишите задачу так, как поставили бы её разработчику: файлы, поведение, ограничения."></textarea>
         <label for="tc">Критерии готовности (необязательно)</label><input id="tc" placeholder="Как понять, что задача выполнена">
-        <div class="row" style="margin-top:12px"><button class="primary" type="submit">Поставить в очередь</button><span class="muted">Перед задачей создаётся git-контрольная точка</span></div></form><div id="tl">${skel(3)}</div>`;
-      $('#ft').onsubmit = guard(async (e) => { e.preventDefault(); const ra = val('tr'); await POST('/api/tasks', { project_id: +id, title: val('tt'), prompt: val('td'), criteria: val('tc'), priority: +val('tp'), run_after: ra ? new Date(ra).getTime() : null }); $('#ft').reset(); toast('Задача в очереди'); cur.update(); });
+        <div id="tatt" style="margin-top:12px"></div><div class="row" style="margin-top:12px"><button class="primary" type="submit">Поставить в очередь</button><span class="muted">Перед задачей создаётся git-контрольная точка</span></div></form><div id="tl">${skel(3)}</div>`;
+      const tatt = attachBox($('#tatt'), { uploadUrl: `/api/projects/${id}/references`, removeUrl: `/api/projects/${id}/references/`, pasteTarget: $('#td'), model: () => S.settings.model });
+      $('#ft').onsubmit = guard(async (e) => { e.preventDefault(); const ra = val('tr'); const files = tatt.names(); tatt.clear(); await POST('/api/tasks', { project_id: +id, files, title: val('tt'), prompt: val('td'), criteria: val('tc'), priority: +val('tp'), run_after: ra ? new Date(ra).getTime() : null }); $('#ft').reset(); toast('Задача в очереди'); cur.update(); });
       cur.update = guard(async () => { $('#tl').innerHTML = taskTable((await GET('/api/tasks?project=' + id)).filter((t) => t.kind !== 'plan' || true), false); });
       cur.update();
     } else if (tab === 'spec') {

@@ -148,3 +148,16 @@ details.panel summary { cursor: pointer; }
 .subnav a { padding: 10px 14px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; transition: color .15s, border-color .2s; }
 .subnav a:hover { color: var(--text); }
 .subnav a.on { color: var(--text); border-bottom-color: var(--accent); }
+.attach { border: 1px dashed var(--line); padding: 8px 10px; transition: border-color .15s, background-color .15s; }
+.attach.drop { border-color: var(--accent); background: var(--panel2); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.chips:empty { display: none; }
+.chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--panel2); padding: 2px 4px 2px 8px; font-size: 12.5px; max-width: 100%; }
+.chip img { width: 28px; height: 28px; object-fit: cover; margin-left: -4px; }
+.chip .cn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.chip .x { border: 0; background: none; padding: 0 6px; font-size: 16px; line-height: 1; color: var(--muted); }
+.chip .x:hover { color: var(--bad); }
+.small-btn { display: inline-block; border: 1px solid var(--line); background: var(--panel2); padding: 2px 8px; font-size: 12px; cursor: pointer; }
+.small-btn:hover { border-color: var(--accent); }
+.small-btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.att-note { color: var(--warn); margin-bottom: 6px; }
