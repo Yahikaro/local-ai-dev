@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
+using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -318,23 +320,35 @@ namespace LocalAIDevSetup
 
                     string srcNorm = IOPath.GetFullPath(_sourceRoot).TrimEnd(IOPath.DirectorySeparatorChar);
                     string dstNorm = IOPath.GetFullPath(_installDir).TrimEnd(IOPath.DirectorySeparatorChar);
-                    if (!string.Equals(srcNorm, dstNorm, StringComparison.OrdinalIgnoreCase))
+                    if (File.Exists(IOPath.Combine(srcNorm, "package.json")))
                     {
-                        Log("Копирование файлов приложения...", 25);
-                        foreach (var dir in new[] { "app", "src", "public" })
+                        if (!string.Equals(srcNorm, dstNorm, StringComparison.OrdinalIgnoreCase))
                         {
-                            var from = IOPath.Combine(srcNorm, dir);
-                            if (Directory.Exists(from)) CopyDir(from, IOPath.Combine(dstNorm, dir));
+                            Log("Копирование файлов приложения...", 25);
+                            foreach (var dir in new[] { "app", "src", "public" })
+                            {
+                                var from = IOPath.Combine(srcNorm, dir);
+                                if (Directory.Exists(from)) CopyDir(from, IOPath.Combine(dstNorm, dir));
+                            }
+                            foreach (var file in new[] { "package.json", "LICENSE", "README.md", "launch.vbs", "start.cmd" })
+                            {
+                                var from = IOPath.Combine(srcNorm, file);
+                                if (File.Exists(from)) File.Copy(from, IOPath.Combine(dstNorm, file), true);
+                            }
                         }
-                        foreach (var file in new[] { "package.json", "LICENSE", "README.md", "launch.vbs", "start.cmd" })
+                        else
                         {
-                            var from = IOPath.Combine(srcNorm, file);
-                            if (File.Exists(from)) File.Copy(from, IOPath.Combine(dstNorm, file), true);
+                            Log("Файлы уже находятся в целевой папке.", 30);
                         }
                     }
                     else
                     {
-                        Log("Файлы уже находятся в целевой папке.", 30);
+                        using var resStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("LocalAIDevSetup.Assets.payload.zip");
+                        if (resStream == null)
+                            throw new FileNotFoundException("Не найден пакет установки (package.json или встроенный payload.zip).");
+                        Log("Распаковка встроенного пакета приложения...", 25);
+                        using var archive = new ZipArchive(resStream, ZipArchiveMode.Read);
+                        archive.ExtractToDirectory(dstNorm, overwriteFiles: true);
                     }
 
                     if (_optOllamaTuning)

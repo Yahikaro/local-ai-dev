@@ -11,7 +11,7 @@ namespace LocalAIDev
         private BackendProcess? _backend;
         private MainWindow? _mainWindow;
 
-        protected override async void OnStartup(StartupEventArgs e)
+        protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
 
@@ -35,22 +35,6 @@ namespace LocalAIDev
             ThemeManager.Apply(prefs.Theme);
 
             _backend = new BackendProcess();
-            try
-            {
-                await _backend.EnsureRunningAsync();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(
-                    "Не удалось запустить локальное ядро Local AI Dev:\n\n" + ex.Message,
-                    "Local AI Dev",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
-                _single.Dispose();
-                Shutdown(1);
-                return;
-            }
-
             _mainWindow = new MainWindow(_backend, prefs);
             MainWindow = _mainWindow;
             _mainWindow.Show();

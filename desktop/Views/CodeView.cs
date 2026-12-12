@@ -42,7 +42,7 @@ namespace LocalAIDev.Views
             Content = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Padding = new Thickness(26, 20, 26, 28),
+                Padding = new Thickness(26, 38, 26, 28),
                 Content = _bodyHost,
             };
         }

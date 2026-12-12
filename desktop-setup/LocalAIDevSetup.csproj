@@ -9,7 +9,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <ApplicationIcon>..\desktop\Assets\app.ico</ApplicationIcon>
-    <Version>0.4.0</Version>
+    <Version>0.3.5</Version>
     <Product>Local AI Dev Setup</Product>
     <Company>Local AI Dev</Company>
   </PropertyGroup>
@@ -17,5 +17,6 @@
     <Resource Include="..\desktop\Assets\app.ico">
       <Link>Assets\app.ico</Link>
     </Resource>
+    <EmbeddedResource Include="Assets\payload.zip" Condition="Exists('Assets\payload.zip')" />
   </ItemGroup>
 </Project>

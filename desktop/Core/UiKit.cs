@@ -27,6 +27,7 @@ namespace LocalAIDev.Core
         public const string Clip = "M 20.5,11.5 L 12.3,19.7 A 5.2,5.2 0 0 1 4.9,12.3 L 13.2,4 A 3.5,3.5 0 0 1 18.1,9 L 9.9,17.2 A 1.7,1.7 0 0 1 7.5,14.8 L 15,7.3";
         public const string Trash = "M 4,7 L 20,7 M 9,7 L 9,4 L 15,4 L 15,7 M 6.5,7 L 7.5,20 L 16.5,20 L 17.5,7";
         public const string Help = "M 12,21 A 9,9 0 1 1 12,3 A 9,9 0 0 1 12,21 Z M 9.5,9.5 A 2.5,2.5 0 1 1 12,12 L 12,14 M 12,17 L 12,17.2";
+        public const string Eye = "M 2,12 C 4.8,7.2 8.2,5 12,5 C 15.8,5 19.2,7.2 22,12 C 19.2,16.8 15.8,19 12,19 C 8.2,19 4.8,16.8 2,12 Z M 12,9 A 3,3 0 1 1 11.99,9 Z";
     }
 
     public static class UiKit

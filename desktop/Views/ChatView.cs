@@ -45,17 +45,18 @@ namespace LocalAIDev.Views
 
             var root = new DockPanel();
 
-            // Компактная шапка чата (только модель, кнопка временного режима, экспорт, удаление)
+            // Лаконичная прозрачная верхняя строка без отдельного топбара и разделительной линии
             var bar = new Border
             {
-                BorderThickness = new Thickness(0, 0, 0, 1),
-                Padding = new Thickness(20, 10, 20, 10),
+                Background = System.Windows.Media.Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(20, 8, 140, 4),
+                MinHeight = 46,
             };
-            bar.SetResourceReference(Border.BackgroundProperty, "PanelBrush");
-            bar.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
 
             var barDock = new DockPanel();
             var rightBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(rightBtns, true);
             DockPanel.SetDock(rightBtns, Dock.Right);
 
             // Иконка временного чата (как в ChatGPT — переключение режима внутри чата)
@@ -66,14 +67,22 @@ namespace LocalAIDev.Views
                 ToolTip = "Временный чат (вкл/выкл режим без сохранения после сессии)",
                 Content = UiKit.Icon(Icons.Clock, 16, "MutedBrush"),
             };
-            _tempIconBtn.SetResourceReference(FrameworkElement.StyleProperty, "FlatBtnStyle");
+            _tempIconBtn.SetResourceReference(FrameworkElement.StyleProperty, "GhostBtnStyle");
             _tempIconBtn.Click += async (_, _) => await ToggleTempModeAsync();
 
             var expBtn = UiKit.SmallButton("Экспорт");
-            expBtn.Margin = new Thickness(0, 0, 8, 0);
+            expBtn.SetResourceReference(FrameworkElement.StyleProperty, "GhostBtnStyle");
+            expBtn.Margin = new Thickness(0, 0, 4, 0);
             expBtn.Click += async (_, _) => await ExportChatAsync();
 
-            var delBtn = UiKit.SmallButton("Удалить чат", "danger");
+            var delBtn = new Button
+            {
+                Width = 34, Height = 32, Padding = new Thickness(0),
+                Cursor = Cursors.Hand,
+                ToolTip = "Удалить чат",
+                Content = UiKit.Icon(Icons.Trash, 16, "BadBrush"),
+            };
+            delBtn.SetResourceReference(FrameworkElement.StyleProperty, "GhostBtnStyle");
             delBtn.Click += async (_, _) => await DeleteChatAsync();
 
             rightBtns.Children.Add(_tempIconBtn);
@@ -82,6 +91,7 @@ namespace LocalAIDev.Views
             barDock.Children.Add(rightBtns);
 
             _modelCombo = UiKit.Combo(); _modelCombo.Width = 260;
+            System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(_modelCombo, true);
             _modelCombo.ToolTip = "Модель для этого чата";
             _modelCombo.HorizontalAlignment = HorizontalAlignment.Left;
             _modelCombo.SelectionChanged += async (_, _) => await SaveChatMetaAsync();

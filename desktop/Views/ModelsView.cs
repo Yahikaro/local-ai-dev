@@ -44,7 +44,7 @@ namespace LocalAIDev.Views
             Content = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Padding = new Thickness(26, 20, 26, 28),
+                Padding = new Thickness(26, 38, 26, 28),
                 Content = _host,
             };
         }
@@ -276,6 +276,19 @@ namespace LocalAIDev.Views
                     capIcon.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
                     titleRow.Children.Add(capIcon);
                     titleRow.Children.Add(new TextBlock { Text = mn, FontWeight = FontWeights.SemiBold, FontSize = 14, VerticalAlignment = VerticalAlignment.Center });
+                    if (isVis)
+                    {
+                        var eyeBadge = new Border
+                        {
+                            Width = 22, Height = 22, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1),
+                            Margin = new Thickness(8, 0, 0, 0),
+                            ToolTip = mn == curVision ? "Выбранная модель зрения (анализ изображений и скриншотов)" : "Поддерживает зрение (анализ изображений)",
+                            Child = UiKit.Icon(Icons.Eye, 13, mn == curVision ? "AccentBrush" : "MutedBrush"),
+                        };
+                        eyeBadge.SetResourceReference(Border.BackgroundProperty, "Panel2Brush");
+                        eyeBadge.SetResourceReference(Border.BorderBrushProperty, mn == curVision ? "AccentBrush" : "LineBrush");
+                        titleRow.Children.Add(eyeBadge);
+                    }
                     if (mn == active)
                     {
                         var actDot = new TextBlock { Text = "  ● основная", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
@@ -437,7 +450,7 @@ namespace LocalAIDev.Views
                 var topLine = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
                 // Компактная иконка назначения с подсказкой при наведении
-                string kIcon = kind == "code" ? Icons.Code : kind == "embed" ? Icons.Book : kind == "vision" ? Icons.Spark : Icons.Chat;
+                string kIcon = kind == "code" ? Icons.Code : kind == "embed" ? Icons.Book : kind == "vision" ? Icons.Eye : Icons.Chat;
                 var kindBox = new Border
                 {
                     Width = 22, Height = 22, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1),

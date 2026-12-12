@@ -42,6 +42,7 @@ namespace LocalAIDev
         private ModelsView? _modelsView;
         private SkillsKbView? _skillsKbView;
         private SettingsLanView? _settingsView;
+        private UserControl? _currentView;
 
         public MainWindow(BackendProcess backend, UiPrefs prefs)
         {
@@ -75,16 +76,69 @@ namespace LocalAIDev
                 }
             };
 
-            Loaded += async (_, _) =>
+            Loaded += async (_, _) => await RunPreloadAsync();
+        }
+
+        private async Task RunPreloadAsync()
+        {
+            PreloadErrorActions.Visibility = Visibility.Collapsed;
+            PreloadStatusTb.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            PreloadOverlay.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180))
             {
+                EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
+            });
+            AnimatePreloadProgress(22);
+            PreloadStatusTb.Text = "Запуск локального ядра...";
+
+            try
+            {
+                await Backend.EnsureRunningAsync();
+                AnimatePreloadProgress(62);
+                PreloadStatusTb.Text = "Загрузка чатов, проектов и моделей...";
                 await RefreshGlobalAsync();
+
+                AnimatePreloadProgress(90);
+                PreloadStatusTb.Text = "Подготовка интерфейса...";
                 Sse.Start();
                 _statusTimer.Start();
                 Navigate(_prefs.Mode == "code" ? "projects" : "chat");
-                if (!_prefs.TutorialSeen)
-                    TutorialOverlay.Show(this, _prefs);
-            };
+
+                await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded);
+                AnimatePreloadProgress(100);
+                await Task.Delay(140);
+
+                var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+                MainShell.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)) { EasingFunction = ease });
+                MainShellShift.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(6, 0, TimeSpan.FromMilliseconds(280)) { EasingFunction = ease });
+
+                var fadeOut = new System.Windows.Media.Animation.DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease };
+                fadeOut.Completed += (_, _) =>
+                {
+                    PreloadOverlay.Visibility = Visibility.Collapsed;
+                    if (!_prefs.TutorialSeen)
+                        TutorialOverlay.Show(this, _prefs);
+                };
+                PreloadOverlay.BeginAnimation(OpacityProperty, fadeOut);
+            }
+            catch (Exception ex)
+            {
+                PreloadStatusTb.Text = "Не удалось запустить локальное ядро:\n" + ex.Message;
+                PreloadStatusTb.SetResourceReference(TextBlock.ForegroundProperty, "BadBrush");
+                PreloadErrorActions.Visibility = Visibility.Visible;
+            }
         }
+
+        private void AnimatePreloadProgress(double target)
+        {
+            var anim = new System.Windows.Media.Animation.DoubleAnimation(target, TimeSpan.FromMilliseconds(220))
+            {
+                EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
+            };
+            PreloadBar.BeginAnimation(System.Windows.Controls.Primitives.RangeBase.ValueProperty, anim);
+        }
+
+        private async void PreloadRetry_Click(object sender, RoutedEventArgs e) => await RunPreloadAsync();
+        private async void PreloadQuit_Click(object sender, RoutedEventArgs e) => await QuitCompletelyAsync();
 
         private void WinMin_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
         private void WinMax_Click(object sender, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
@@ -226,12 +280,12 @@ namespace LocalAIDev
         }
 
         private EventHandler? _sideRenderHandler;
-        private double _expandedWidth = 260;
+        private double _expandedWidth = 246;
 
         private void ApplySidebarWidth(bool animate = false, Action? onComplete = null)
         {
-            double targetW = _prefs.Collapsed ? 60 : Math.Max(200, Math.Min(420, _expandedWidth));
-            SidebarCol.MinWidth = _prefs.Collapsed ? 60 : 200;
+            double targetW = _prefs.Collapsed ? 60 : Math.Max(190, Math.Min(295, _expandedWidth));
+            SidebarCol.MinWidth = _prefs.Collapsed ? 60 : 190;
             SideSplitter.Visibility = _prefs.Collapsed ? Visibility.Collapsed : Visibility.Visible;
             SideRoot.Margin = _prefs.Collapsed ? new Thickness(6, 10, 6, 10) : new Thickness(10, 10, 10, 10);
             if (!animate)
@@ -252,10 +306,10 @@ namespace LocalAIDev
             if (!_prefs.Collapsed)
             {
                 SideRoot.HorizontalAlignment = HorizontalAlignment.Left;
-                SideRoot.Width = Math.Max(180, targetW - 20);
+                SideRoot.Width = Math.Max(170, targetW - 20);
             }
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            const double durMs = 200.0;
+            const double durMs = 220.0;
             _sideRenderHandler = (_, _) =>
             {
                 double p = Math.Min(1.0, sw.Elapsed.TotalMilliseconds / durMs);
@@ -276,17 +330,33 @@ namespace LocalAIDev
         private void SideSplitter_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
         {
             if (!_prefs.Collapsed)
-                _expandedWidth = Math.Max(200, Math.Min(420, SidebarCol.ActualWidth));
+                _expandedWidth = Math.Max(190, Math.Min(295, SidebarCol.ActualWidth));
         }
 
         private void ToggleSidebar()
         {
-            if (!_prefs.Collapsed && SidebarCol.ActualWidth >= 200)
-                _expandedWidth = Math.Min(420, SidebarCol.ActualWidth);
+            if (!_prefs.Collapsed && SidebarCol.ActualWidth >= 190)
+                _expandedWidth = Math.Min(295, SidebarCol.ActualWidth);
             _prefs.Collapsed = !_prefs.Collapsed;
             ThemeManager.SavePrefs(_prefs);
             RebuildSidebar();
+            AnimateSidebarCollapseTransition();
             ApplySidebarWidth(animate: true);
+        }
+
+        private void AnimateSidebarCollapseTransition()
+        {
+            var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+            var tt = new TranslateTransform(0, _prefs.Collapsed ? -6 : 6);
+            ModeSwitchHost.RenderTransform = tt;
+            ModeSwitchHost.Opacity = 0.25;
+            ModeSwitchHost.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.25, 1, TimeSpan.FromMilliseconds(210)) { EasingFunction = ease });
+            tt.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(_prefs.Collapsed ? -6 : 6, 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+
+            SideBody.Opacity = 0.35;
+            SideBody.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.35, 1, TimeSpan.FromMilliseconds(210)));
+            SideFooter.Opacity = 0.45;
+            SideFooter.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.45, 1, TimeSpan.FromMilliseconds(210)));
         }
 
         private void SwitchMode(string mode)
@@ -302,33 +372,85 @@ namespace LocalAIDev
                 RebuildSidebar();
         }
 
-        private void AnimateViewEntrance()
+        private void SetActiveView(UserControl nextView, int slideDir)
         {
-            if (ViewHost.Child is not UIElement el) return;
-            var tt = new TranslateTransform(0, 8);
-            el.RenderTransform = tt;
-            el.Opacity = 0;
+            if (_currentView == nextView)
+            {
+                if (!ViewHost.Children.Contains(nextView))
+                {
+                    ViewHost.Children.Clear();
+                    ViewHost.Children.Add(nextView);
+                }
+                return;
+            }
+
+            var prev = _currentView;
+            _currentView = nextView;
+
+            // Очищаем возможные старые уходящие слои, оставляя только текущий prev
+            for (int i = ViewHost.Children.Count - 1; i >= 0; i--)
+            {
+                if (ViewHost.Children[i] != prev && ViewHost.Children[i] != nextView)
+                    ViewHost.Children.RemoveAt(i);
+            }
+
+            if (!ViewHost.Children.Contains(nextView))
+                ViewHost.Children.Add(nextView);
+
             var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
-            el.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)));
-            tt.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(8, 0, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
+            double dx = slideDir == 0 ? 0 : 18 * slideDir;
+            double dy = slideDir == 0 ? 8 : 0;
+
+            var inTt = new TranslateTransform(dx, dy);
+            nextView.RenderTransform = inTt;
+            nextView.Opacity = 0;
+            nextView.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+            if (dx != 0)
+                inTt.BeginAnimation(TranslateTransform.XProperty, new System.Windows.Media.Animation.DoubleAnimation(dx, 0, TimeSpan.FromMilliseconds(240)) { EasingFunction = ease });
+            if (dy != 0)
+                inTt.BeginAnimation(TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(dy, 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+
+            if (prev != null && ViewHost.Children.Contains(prev))
+            {
+                prev.IsHitTestVisible = false;
+                var outTt = new TranslateTransform(0, 0);
+                prev.RenderTransform = outTt;
+                var fadeOut = new System.Windows.Media.Animation.DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease };
+                fadeOut.Completed += (_, _) =>
+                {
+                    if (_currentView != prev)
+                        ViewHost.Children.Remove(prev);
+                    prev.IsHitTestVisible = true;
+                    prev.Opacity = 1;
+                    prev.RenderTransform = Transform.Identity;
+                };
+                prev.BeginAnimation(OpacityProperty, fadeOut);
+                if (dx != 0)
+                    outTt.BeginAnimation(TranslateTransform.XProperty, new System.Windows.Media.Animation.DoubleAnimation(0, -dx * 0.7, TimeSpan.FromMilliseconds(190)) { EasingFunction = ease });
+            }
         }
+
+        private static bool IsChatSideRoute(string r) => r == "chat" || r == "skills" || r == "kb";
+        private static bool IsCodeSideRoute(string r) => r == "projects" || r == "project" || r == "task" || r == "queue" || r == "memory" || r == "perms";
 
         public void Navigate(string route, int? id = null)
         {
             string prevRoute = _activeRoute;
             _activeRoute = route;
+            int dir = (IsChatSideRoute(prevRoute) && IsCodeSideRoute(route)) ? 1 : (IsCodeSideRoute(prevRoute) && IsChatSideRoute(route)) ? -1 : 0;
+
             if (route == "chat")
             {
                 _prefs.Mode = "chat";
                 if (id.HasValue) _activeChatId = id;
                 _chatView ??= new ChatView(this);
-                ViewHost.Child = _chatView;
+                SetActiveView(_chatView, dir);
                 _ = _chatView.LoadAsync(_activeChatId);
             }
             else if (route == "skills" || route == "kb")
             {
                 _skillsKbView ??= new SkillsKbView(this);
-                ViewHost.Child = _skillsKbView;
+                SetActiveView(_skillsKbView, dir);
                 _ = _skillsKbView.ShowSectionAsync(route);
             }
             else if (route == "projects" || route == "project" || route == "task" || route == "queue" || route == "memory")
@@ -337,32 +459,32 @@ namespace LocalAIDev
                 if (route == "project" && id.HasValue) _activeProjectId = id;
                 if (route == "task" && id.HasValue) _activeTaskId = id;
                 _codeView ??= new CodeView(this);
-                ViewHost.Child = _codeView;
+                SetActiveView(_codeView, dir);
                 _ = _codeView.NavigateSubAsync(route, id ?? (route == "project" ? _activeProjectId : _activeTaskId));
             }
             else if (route == "models")
             {
                 _modelsView ??= new ModelsView(this);
-                ViewHost.Child = _modelsView;
+                SetActiveView(_modelsView, 0);
                 _ = _modelsView.RefreshAsync();
             }
             else if (route == "settings" || route == "perms" || route == "lan")
             {
                 _settingsView ??= new SettingsLanView(this);
-                ViewHost.Child = _settingsView;
+                SetActiveView(_settingsView, 0);
                 _ = _settingsView.ShowTabAsync(route == "perms" ? "perms" : route == "lan" ? "lan" : "general");
             }
-            if (prevRoute != route) AnimateViewEntrance();
             RebuildSidebar();
         }
 
         public void StartNewChatDraft(bool ephemeral)
         {
+            int dir = IsCodeSideRoute(_activeRoute) ? -1 : 0;
             _activeChatId = null;
             _activeRoute = "chat";
             _prefs.Mode = "chat";
             _chatView ??= new ChatView(this);
-            ViewHost.Child = _chatView;
+            SetActiveView(_chatView, dir);
             _ = _chatView.StartDraftAsync(ephemeral);
             RebuildSidebar();
         }
@@ -415,7 +537,7 @@ namespace LocalAIDev
                 var type = ev["type"]?.GetValue<string>() ?? "";
                 if (type == "chat")
                 {
-                    if (_chatView != null && ViewHost.Child == _chatView)
+                    if (_chatView != null && _currentView == _chatView)
                         await _chatView.OnChatSseAsync(ev);
                     if (ev["done"]?.GetValue<bool>() == true)
                         await RefreshGlobalAsync();
@@ -423,26 +545,26 @@ namespace LocalAIDev
                 }
                 if (type == "relay")
                 {
-                    if (_chatView != null && ViewHost.Child == _chatView)
+                    if (_chatView != null && _currentView == _chatView)
                         _chatView.OnRelayStage(ev);
                     return;
                 }
                 if (type == "delta" || type == "task_event")
                 {
-                    if (_codeView != null && ViewHost.Child == _codeView)
+                    if (_codeView != null && _currentView == _codeView)
                         await _codeView.OnTaskSseAsync(ev);
                     return;
                 }
                 if (type == "pull")
                 {
-                    if (_modelsView != null && ViewHost.Child == _modelsView)
+                    if (_modelsView != null && _currentView == _modelsView)
                         _modelsView.OnPullProgress(ev);
                     return;
                 }
                 await RefreshGlobalAsync();
-                if (_chatView != null && ViewHost.Child == _chatView && ev["what"]?.GetValue<string>() == "chats")
+                if (_chatView != null && _currentView == _chatView && ev["what"]?.GetValue<string>() == "chats")
                     await _chatView.ReloadCurrentIfMatchesAsync();
-                if (_codeView != null && ViewHost.Child == _codeView)
+                if (_codeView != null && _currentView == _codeView)
                     await _codeView.OnBackendChangedAsync(ev["what"]?.GetValue<string>() ?? "");
             }));
         }
@@ -586,6 +708,7 @@ namespace LocalAIDev
                 Content = UiKit.Icon(Icons.Collapse, 17, "MutedBrush"),
             };
             collapseBtn.SetResourceReference(FrameworkElement.StyleProperty, "GhostBtnStyle");
+            System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(collapseBtn, true);
             collapseBtn.Click += (_, _) => ToggleSidebar();
 
             if (_prefs.Collapsed)
