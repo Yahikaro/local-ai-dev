@@ -4,14 +4,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { all, get, run, getSettings, setSetting, bus, emit, log, backup, searchMemory, addMemory, DATA, DEFAULTS } from './db.mjs';
+import { all, get, run, getSettings, setSetting, bus, emit, log, backup, autoBackupIfDue, cleanupEphemeralChats, searchMemory, addMemory, DATA, DEFAULTS } from './db.mjs';
 import { install as installApi2 } from './api2.mjs';
-import { oget, opost, pullStream, resources, analyzeProject, git, isRepo, walk } from './sys.mjs';
+import { syncModel } from './hw.mjs';
+import { oget, opost, pullStream, resources, analyzeProject, git, isRepo, walk, unloadAllModels } from './sys.mjs';
 import { startScheduler, tick, control, answerApproval, current, queueState } from './agent.mjs';
+import { lanAuth, ensureLanPin, generatePin, listLanAddresses, isLoopbackIp, getCloudflareStatus, startCloudflareTunnel, stopCloudflareTunnel } from './lan.mjs';
 
 const PORT = +(process.env.LAD_PORT || 7471);
-const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+const REPO_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = path.join(REPO_ROOT, 'public');
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png' };
 const J = (res, data, code = 200) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
 const body = (req) => new Promise((ok, no) => { let b = ''; req.on('data', (d) => { b += d; if (b.length > 14e6) no(new Error('Слишком большой запрос')); }); req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch { no(new Error('Некорректный JSON')); } }); });
 const need = (c, m) => { if (!c) { const e = new Error(m); e.code = 400; throw e; } };
@@ -27,7 +30,32 @@ R('GET', '/api/state', () => {
   return { settings: s, resources: resources(), counts, hold: queueState.hold, running: current.ctl ? { id: current.ctl.task.id, title: current.ctl.task.title } : null,
     approvals: all(`SELECT a.*, t.title task_title FROM approvals a JOIN tasks t ON t.id=a.task_id WHERE a.status='pending' ORDER BY a.id`), dataDir: DATA, defaults: DEFAULTS };
 });
-R('PUT', '/api/settings', async (req) => { const b = await body(req); for (const [k, v] of Object.entries(b)) setSetting(k, v); emit('change', { what: 'settings' }); tick(); return { ok: true }; });
+R('PUT', '/api/settings', async (req, res) => {
+  const b = await body(req);
+  const local = isLoopbackIp(req.socket?.remoteAddress || '');
+  const prev = getSettings();
+  const PROTECTED = new Set(['lan_enabled', 'lan_pin', 'cf_enabled', 'cf_token', 'perm_fs_write', 'perm_fs_delete', 'perm_fs_outside', 'perm_run', 'perm_git', 'perm_network', 'perm_cmd_allowlist', 'projects_dir']);
+  for (const [k, v] of Object.entries(b)) {
+    if (!local && PROTECTED.has(k)) throw Object.assign(new Error('Изменение прав и настроек сети доступно только на самом ПК'), { code: 403 });
+    setSetting(k, v);
+  }
+  const next = getSettings();
+  if ((next.lan_enabled === '1' || next.cf_enabled === '1') && !/^\d{6}$/.test(next.lan_pin)) ensureLanPin(getSettings, setSetting);
+  if (prev.lan_pin !== next.lan_pin || (prev.lan_enabled === '1' && next.lan_enabled !== '1') || (prev.cf_enabled === '1' && next.cf_enabled !== '1')) lanAuth.revokeAll();
+  if (prev.lan_enabled !== next.lan_enabled) {
+    res.once('finish', () => {
+      applyServerBind().catch((e) => log('error', 'rebind: ' + e.message));
+    });
+  }
+  if (prev.cf_enabled !== next.cf_enabled || prev.cf_token !== next.cf_token) {
+    if (next.cf_enabled === '1') {
+      startCloudflareTunnel(PORT, next.cf_token, () => emit('change', { what: 'cf' })).catch((e) => log('error', 'cf: ' + e.message));
+    } else {
+      stopCloudflareTunnel();
+    }
+  }
+  emit('change', { what: 'settings' }); tick(); return { ok: true };
+});
 R('POST', '/api/queue/:action', (req, _r, { action }) => { setSetting('queue_paused', action === 'pause' ? '1' : '0'); emit('change', { what: 'tasks' }); tick(); return { ok: true }; });
 
 // проекты
@@ -147,8 +175,10 @@ R('POST', '/api/models/pull', async (req) => {
   return { ok: true };
 });
 R('POST', '/api/models/delete', async (req) => {
-  const b = await body(req); need(b.confirm === true && b.name, 'Нужно подтверждение'); need(b.name !== getSettings().model, 'Нельзя удалить активную модель: сначала выберите другую');
-  await opost('/api/delete', { model: b.name }, { method: 'DELETE' }); log('info', 'Удалена модель ' + b.name); emit('change', { what: 'models' }); return { ok: true };
+  const b = await body(req); need(b.confirm === true && b.name, 'Нужно подтверждение');
+  await opost('/api/delete', { model: b.name }, { method: 'DELETE' });
+  if (b.name === getSettings().model) await syncModel();
+  log('info', 'Удалена модель ' + b.name); emit('change', { what: 'models' }); return { ok: true };
 });
 
 // память
@@ -169,27 +199,101 @@ R('GET', '/api/usage', () => ({
 }));
 R('GET', '/api/logs', () => all('SELECT * FROM logs ORDER BY id DESC LIMIT 300'));
 R('POST', '/api/backup', () => ({ file: backup() }));
-R('POST', '/api/quit', () => { setTimeout(() => process.exit(0), 200); return { ok: true }; });
+R('POST', '/api/quit', () => { stopCloudflareTunnel(); setTimeout(() => process.exit(0), 200); return { ok: true }; });
+
+// мобильный LAN-доступ и Cloudflare Tunnel
+R('GET', '/api/lan/status', (req) => {
+  const s = getSettings();
+  const isTunnel = isLoopbackIp(req.socket?.remoteAddress || '') && Boolean(req.headers?.['cf-connecting-ip'] || req.headers?.['cf-ray']);
+  const local = !isTunnel && isLoopbackIp(req.socket?.remoteAddress || '');
+  return { lanEnabled: s.lan_enabled === '1', cfEnabled: s.cf_enabled === '1', local, authed: local || lanAuth.isAuthenticated(req) };
+});
+R('POST', '/api/lan/auth', async (req, res) => {
+  const s = getSettings();
+  const isTunnel = isLoopbackIp(req.socket?.remoteAddress || '') && Boolean(req.headers?.['cf-connecting-ip'] || req.headers?.['cf-ray']);
+  if (isTunnel) need(s.cf_enabled === '1', 'Внешний доступ через Cloudflare выключен на компьютере');
+  else need(s.lan_enabled === '1', 'Доступ по локальной сети выключен на компьютере');
+  const b = await body(req);
+  const pin = ensureLanPin(getSettings, setSetting);
+  const r = isTunnel
+    ? lanAuth.loginTunnel(req.headers?.['cf-connecting-ip'] || '', String(b.pin || ''), pin)
+    : lanAuth.login(req.socket?.remoteAddress || '', String(b.pin || ''), pin);
+  if (!r.ok) { res.writeHead(r.code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify({ error: r.error })); return null; }
+  res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'set-cookie': r.cookie });
+  res.end(JSON.stringify({ ok: true }));
+  return null;
+});
+R('GET', '/api/cf/status', () => getCloudflareStatus());
+R('POST', '/api/cf/start', async (req) => {
+  const b = await body(req);
+  if (typeof b.token === 'string') setSetting('cf_token', b.token.trim());
+  setSetting('cf_enabled', '1');
+  ensureLanPin(getSettings, setSetting);
+  const st = await startCloudflareTunnel(PORT, getSettings().cf_token, () => emit('change', { what: 'cf' }));
+  emit('change', { what: 'settings' });
+  return st;
+});
+R('POST', '/api/cf/stop', () => {
+  setSetting('cf_enabled', '0');
+  const st = stopCloudflareTunnel();
+  lanAuth.revokeAll();
+  emit('change', { what: 'settings' });
+  return st;
+});
+R('POST', '/api/lan/logout', (req, res) => {
+  const ck = lanAuth.logout(req);
+  res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'set-cookie': ck });
+  res.end(JSON.stringify({ ok: true }));
+  return null;
+});
+R('GET', '/api/lan/info', () => {
+  const s = getSettings();
+  const pin = ensureLanPin(getSettings, setSetting);
+  return { enabled: s.lan_enabled === '1', cfEnabled: s.cf_enabled === '1', cfToken: s.cf_token || '', cf: getCloudflareStatus(), pin, port: PORT, urls: listLanAddresses(PORT), sessions: lanAuth.sessionCount() };
+});
+R('POST', '/api/lan/reset-pin', () => {
+  const pin = generatePin();
+  setSetting('lan_pin', pin);
+  lanAuth.revokeAll();
+  emit('change', { what: 'settings' });
+  return { pin };
+});
+R('POST', '/api/lan/revoke', () => ({ revoked: lanAuth.revokeAll() }));
 
 installApi2({ R, body, need });
 
 const server = http.createServer(async (req, res) => {
   try {
-    const host = req.headers.host || '';
-    if (!/^(127\.0\.0\.1|localhost):\d+$/.test(host)) { res.writeHead(403); return res.end('forbidden host'); }
+    const auth = lanAuth.authorizeHttpRequest(req, getSettings());
+    if (!auth.allow) return J(res, { error: auth.error }, auth.code || 403);
     const u = new URL(req.url, 'http://x');
-    if (req.method !== 'GET' && req.headers.origin && req.headers.origin !== `http://${host}`) { res.writeHead(403); return res.end('forbidden origin'); }
     if (u.pathname === '/api/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
       const f = (e) => res.write(`data: ${JSON.stringify(e)}\n\n`);
       bus.on('ev', f); const ka = setInterval(() => res.write(': ka\n\n'), 20000);
       req.on('close', () => { bus.off('ev', f); clearInterval(ka); }); return res.write('retry: 2000\n\n');
     }
+    if (u.pathname.startsWith('/api/screenshots/')) {
+      const m = u.pathname.match(/^\/api\/screenshots\/(\d+)\/([^/]+)$/);
+      if (!m) { res.writeHead(404); return res.end('not found'); }
+      const dir = path.join(DATA, 'screenshots', m[1]);
+      const full = path.resolve(dir, decodeURIComponent(m[2]));
+      if (!full.startsWith(path.resolve(dir)) || !fs.existsSync(full) || !fs.statSync(full).isFile()) { res.writeHead(404); return res.end('not found'); }
+      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' });
+      return fs.createReadStream(full).pipe(res);
+    }
     if (u.pathname.startsWith('/api/')) {
       for (const r of routes) {
         if (r.method !== req.method) continue;
         const m = u.pathname.match(r.re); if (!m) continue;
-        try { return J(res, await r.fn(req, res, m.groups || {})); } catch (e) { if (e.code !== 400) log('error', `${req.method} ${u.pathname}: ${e.stack || e.message}`); return J(res, { error: e.message }, e.code === 400 ? 400 : 500); }
+        try {
+          const out = await r.fn(req, res, m.groups || {});
+          if (out === null || res.writableEnded) return;
+          return J(res, out);
+        } catch (e) {
+          if (e.code !== 400 && e.code !== 403) log('error', `${req.method} ${u.pathname}: ${e.stack || e.message}`);
+          return J(res, { error: e.message }, e.code === 400 || e.code === 403 ? e.code : 500);
+        }
       }
       return J(res, { error: 'Нет такого метода' }, 404);
     }
@@ -197,10 +301,15 @@ const server = http.createServer(async (req, res) => {
     if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end('not found'); }
     res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
     fs.createReadStream(f).pipe(res);
-  } catch (e) { res.writeHead(500); res.end(String(e.message)); }
+  } catch (e) { if (!res.writableEnded) { res.writeHead(500); res.end(String(e.message)); } }
 });
 
 function openWindow() {
+  const nativeExe = path.join(REPO_ROOT, 'app', 'LocalAIDev.exe');
+  if (fs.existsSync(nativeExe)) {
+    spawn(nativeExe, [], { cwd: REPO_ROOT, detached: true, stdio: 'ignore' }).unref();
+    return;
+  }
   const url = `http://127.0.0.1:${PORT}/`;
   const edge = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find(fs.existsSync);
   const profile = path.join(DATA, 'window');
@@ -208,13 +317,44 @@ function openWindow() {
   else spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' }).unref();
 }
 
+let boundHost = null;
+async function applyServerBind() {
+  const want = getSettings().lan_enabled === '1' ? '0.0.0.0' : '127.0.0.1';
+  if (boundHost === want && server.listening) return;
+  if (server.listening) {
+    const closing = new Promise((r) => server.close(() => r()));
+    server.closeAllConnections?.();
+    await closing;
+  }
+  await new Promise((resolve, reject) => {
+    const onErr = (e) => { server.off('listening', onOk); reject(e); };
+    const onOk = () => { server.off('error', onErr); boundHost = want; resolve(); };
+    server.once('error', onErr);
+    server.once('listening', onOk);
+    server.listen(PORT, want);
+  });
+  log('info', `HTTP-сервер слушает ${boundHost}:${PORT}`);
+}
+
+try { autoBackupIfDue(); } catch (e) { log('error', 'autobackup: ' + e.message); }
+try { cleanupEphemeralChats(); } catch (e) { log('error', 'ephemeral cleanup: ' + e.message); }
+
+const initHost = getSettings().lan_enabled === '1' ? '0.0.0.0' : '127.0.0.1';
+if (initHost === '0.0.0.0') ensureLanPin(getSettings, setSetting);
+
 server.on('error', (e) => {
-  if (e.code === 'EADDRINUSE') { console.log('Уже запущено, открываю окно'); if (process.argv.includes('--open')) openWindow(); setTimeout(() => process.exit(0), 300); }
-  else { console.error(e); process.exit(1); }
+  if (e.code === 'EADDRINUSE' && !boundHost) { console.log('Уже запущено, открываю окно'); if (process.argv.includes('--open')) openWindow(); setTimeout(() => process.exit(0), 300); }
+  else if (!boundHost) { console.error(e); process.exit(1); }
 });
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Local AI Dev: http://127.0.0.1:${PORT}  (данные: ${DATA})`);
+server.listen(PORT, initHost, () => {
+  boundHost = initHost;
+  console.log(`Local AI Dev: http://${initHost}:${PORT}  (данные: ${DATA})`);
+  // По умолчанию при старте приложения в памяти не должно оставаться запущенных моделей
+  unloadAllModels().catch(() => {});
   startScheduler();
+  if (getSettings().cf_enabled === '1') {
+    startCloudflareTunnel(PORT, getSettings().cf_token, () => emit('change', { what: 'cf' })).catch((e) => log('error', 'cf: ' + e.message));
+  }
   if (process.argv.includes('--open')) openWindow();
 });
 process.on('uncaughtException', (e) => { log('error', 'uncaught: ' + (e.stack || e)); });

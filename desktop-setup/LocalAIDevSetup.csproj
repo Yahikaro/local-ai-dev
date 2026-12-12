@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <AssemblyName>LocalAIDevSetup</AssemblyName>
+    <RootNamespace>LocalAIDevSetup</RootNamespace>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <ApplicationIcon>..\desktop\Assets\app.ico</ApplicationIcon>
+    <Version>0.4.0</Version>
+    <Product>Local AI Dev Setup</Product>
+    <Company>Local AI Dev</Company>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="..\desktop\Assets\app.ico">
+      <Link>Assets\app.ico</Link>
+    </Resource>
+  </ItemGroup>
+</Project>

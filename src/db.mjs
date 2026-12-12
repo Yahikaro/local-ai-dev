@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS skills(
 `);
 db.exec('CREATE TABLE IF NOT EXISTS profiles(id INTEGER PRIMARY KEY, name TEXT NOT NULL, data TEXT NOT NULL, auto INTEGER DEFAULT 0, ts INTEGER NOT NULL)');
 try { db.exec("ALTER TABLE projects ADD COLUMN kb_ids TEXT DEFAULT ''"); } catch { /* колонка уже есть */ }
+try { db.exec('ALTER TABLE chats ADD COLUMN ephemeral INTEGER DEFAULT 0'); } catch { /* колонка уже есть */ }
 if (db.prepare('SELECT COUNT(*) n FROM skills').get().n === 0) {
   const ins = db.prepare('INSERT INTO skills(name,description,instructions,scope,enabled,builtin) VALUES(?,?,?,?,?,1)');
   ins.run('Строгий веб-дизайн', 'Плоский современный интерфейс без шаблонных примет ИИ.', 'Дизайн: плоский, без градиентов, теней-свечений, эмодзи и стоковых иконок. Реальные состояния hover/active/focus с короткими переходами (150-250 мс), светлая и тёмная темы через CSS-переменные, уважай prefers-reduced-motion. Не выдумывай цифры, отзывы и логотипы клиентов.', 'code', 0);
@@ -83,6 +84,8 @@ export const DEFAULTS = {
   model: 'qwen3:8b',
   num_ctx: '8192',
   temperature: '0.2',
+  model_params: '{}', // дополнительные параметры модели {имя: {on, value}}
+  vision_model: '', // модель со зрением для описания картинок, если у основной модели зрения нет
   think: 'off', // режим размышления модели: off | low | medium | high
   num_predict: '4096', // максимум токенов в одном ответе (-1 без лимита)
   auto_continue: '3', // сколько раз дописывать ответ, если он оборвался по лимиту
@@ -92,14 +95,22 @@ export const DEFAULTS = {
   kb_topk: '5', // сколько фрагментов из базы знаний подмешивать
   kb_chunk: '900', // размер фрагмента, символов
   perm_fs_write: 'allow', // allow | ask | deny, внутри папки проекта
+  perm_fs_delete: 'ask', // удаление файлов внутри проекта
   perm_fs_outside: 'deny', // доступ за пределами папки проекта
-  perm_run: 'ask', // запуск команд
+  perm_run: 'ask', // запуск обычных команд PowerShell
+  perm_git: 'ask', // опасные команды git (push, reset, clean)
+  perm_network: 'ask', // сетевые запросы и установка пакетов
+  perm_cmd_allowlist: 'node --check\ngit status\ngit diff\ngit log', // безопасные префиксы команд без подтверждения
   max_steps: '30',
   min_free_ram_gb: '4',
   max_gpu_temp: '85',
   min_free_disk_gb: '5',
   projects_dir: path.join(os.homedir(), 'LocalAIProjects'),
   queue_paused: '0',
+  lan_enabled: '0', // доступ с телефона в локальной сети
+  lan_pin: '', // 6-значный PIN-код для входа по локальной сети
+  cf_enabled: '0', // внешний доступ через Cloudflare Tunnel
+  cf_token: '', // опциональный токен именованного туннеля (пусто = быстрый trycloudflare)
 };
 export function getSettings() {
   const s = { ...DEFAULTS };
@@ -120,10 +131,40 @@ export function log(level, text) {
   run('DELETE FROM logs WHERE id < (SELECT MAX(id) FROM logs) - 5000');
 }
 
-export function backup() {
-  const f = path.join(DATA, 'backups', 'app-' + new Date().toISOString().replace(/[:.]/g, '-') + '.db');
+export function backup(prefix = 'app') {
+  const safePrefix = String(prefix || 'app').replace(/[^a-z0-9_-]/gi, '') || 'app';
+  const f = path.join(DATA, 'backups', safePrefix + '-' + new Date().toISOString().replace(/[:.]/g, '-') + '.db');
   db.exec(`VACUUM INTO '${f.replace(/'/g, "''")}'`);
   return f;
+}
+
+export function autoBackupIfDue(maxAgeMs = 12 * 3600e3, keepAuto = 10) {
+  const dir = path.join(DATA, 'backups');
+  fs.mkdirSync(dir, { recursive: true });
+  const files = fs.readdirSync(dir).filter((n) => n.endsWith('.db')).map((n) => {
+    const full = path.join(dir, n);
+    try { return { name: n, full, mtime: fs.statSync(full).mtimeMs }; } catch { return null; }
+  }).filter(Boolean);
+  const now = Date.now();
+  if (files.some((f) => now - f.mtime < maxAgeMs)) return null;
+  const created = backup('auto');
+  const autos = files.filter((f) => f.name.startsWith('auto-')).sort((a, b) => b.mtime - a.mtime);
+  for (const old of autos.slice(Math.max(0, keepAuto - 1))) {
+    try { fs.unlinkSync(old.full); } catch {}
+  }
+  return created;
+}
+
+export function cleanupEphemeralChats() {
+  const rows = all('SELECT id FROM chats WHERE ephemeral=1');
+  if (!rows.length) return 0;
+  for (const r of rows) {
+    run('DELETE FROM chat_messages WHERE chat_id=?', r.id);
+    run('DELETE FROM chats WHERE id=?', r.id);
+    try { fs.rmSync(path.join(DATA, 'chat-files', String(r.id)), { recursive: true, force: true }); } catch {}
+  }
+  emit('change', { what: 'chats' });
+  return rows.length;
 }
 
 // Поиск по памяти: грубая «основа слова» (6 букв + *), чтобы находить русские формы.

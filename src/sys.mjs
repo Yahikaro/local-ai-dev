@@ -2,26 +2,72 @@
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { getSettings, DATA } from './db.mjs';
 
 // ---------- Ollama ----------
-const base = () => getSettings().ollama_url.replace(/\/$/, '');
+let cachedBase = '';
+export const resetOllamaBaseCache = () => { cachedBase = ''; };
+
+function normOllamaUrl(raw) {
+  let s = String(raw || '').trim().replace(/\/+$/, '');
+  if (!s) return '';
+  if (!/^https?:\/\//i.test(s)) s = 'http://' + s;
+  try {
+    const u = new URL(s);
+    if (u.hostname === '0.0.0.0' || u.hostname === '::' || u.hostname === '[::]') u.hostname = '127.0.0.1';
+    if (!u.port) u.port = '11434';
+    return `${u.protocol}//${u.host}`;
+  } catch { return ''; }
+}
+
+export function ollamaCandidates(cfgUrl, envHost = process.env.OLLAMA_HOST) {
+  let cfg = cfgUrl;
+  if (cfg === undefined) { try { cfg = getSettings().ollama_url; } catch { cfg = 'http://127.0.0.1:11434'; } }
+  const list = [normOllamaUrl(cfg), normOllamaUrl(envHost), 'http://127.0.0.1:11434', 'http://localhost:11434', 'http://[::1]:11434'].filter(Boolean);
+  return [...new Set(list)];
+}
+
+async function fetchOllama(p, init) {
+  const cands = ollamaCandidates();
+  const order = cachedBase && cands.includes(cachedBase) ? [cachedBase, ...cands.filter((x) => x !== cachedBase)] : cands;
+  let lastErr = null;
+  for (const b of order) {
+    try {
+      const r = await fetch(b + p, init());
+      cachedBase = b;
+      return r;
+    } catch (e) {
+      if (e?.name === 'AbortError' && init().signal?.aborted) throw e;
+      lastErr = e;
+    }
+  }
+  throw new Error('Ollama недоступна (проверены 127.0.0.1 и localhost). Запустите Ollama кнопкой в приложении или командой ollama serve. (' + (lastErr?.message || 'нет связи') + ')');
+}
+
 export async function oget(p) {
-  const r = await fetch(base() + p, { signal: AbortSignal.timeout(8000) });
+  const r = await fetchOllama(p, () => ({ signal: AbortSignal.timeout(6000) }));
   if (!r.ok) throw new Error(`Ollama ${p}: ${r.status}`);
   return r.json();
 }
 export async function opost(p, body, { method = 'POST', timeout = 20000 } = {}) {
-  const r = await fetch(base() + p, {
+  const r = await fetchOllama(p, () => ({
     method, body: JSON.stringify(body), headers: { 'content-type': 'application/json' },
     signal: AbortSignal.timeout(timeout),
-  });
-  if (!r.ok) throw new Error(`Ollama ${p}: ${r.status} ${(await r.text()).slice(0, 300)}`);
-  return r;
+  }));
+  const t = (await r.text()).trim();
+  if (!r.ok) throw new Error(`Ollama ${p}: ${r.status} ${t.slice(0, 300)}`);
+  if (!t) return {};
+  try { return JSON.parse(t); } catch {
+    const last = t.split('\n').filter(Boolean).pop();
+    return last ? JSON.parse(last) : {};
+  }
 }
-export async function* ndjson(url, body, signal) {
-  const r = await fetch(url, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' }, signal });
+export async function* ndjson(pOrUrl, body, signal) {
+  const isRel = pOrUrl.startsWith('/');
+  const r = isRel
+    ? await fetchOllama(pOrUrl, () => ({ method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' }, signal }))
+    : await fetch(pOrUrl, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' }, signal });
   if (!r.ok) {
     let t = await r.text();
     try { t = JSON.parse(t).error || t; } catch {}
@@ -39,8 +85,27 @@ export async function* ndjson(url, body, signal) {
     }
   }
 }
-export const chatStream = (body, signal) => ndjson(base() + '/api/chat', body, signal);
-export const pullStream = (name) => ndjson(base() + '/api/pull', { model: name, stream: true });
+export const chatStream = (body, signal) => ndjson('/api/chat', body, signal);
+export const pullStream = (name) => ndjson('/api/pull', { model: name, stream: true });
+
+// Полная выгрузка всех моделей из памяти с проверкой /api/ps.
+export async function unloadAllModels(waitMs = 5000) {
+  const ps = await oget('/api/ps');
+  const out = [];
+  for (const m of ps.models || []) {
+    await opost('/api/generate', { model: m.name, keep_alive: 0 });
+    out.push(m.name);
+  }
+  if (out.length) {
+    const deadline = Date.now() + waitMs;
+    while (Date.now() < deadline) {
+      const cur = await oget('/api/ps').catch(() => ({ models: [] }));
+      if (!(cur.models || []).length) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+  return out;
+}
 
 // Только одна модель в памяти: выгружаем всё, кроме выбранной.
 export async function ensureSingleModel(model) {
@@ -53,6 +118,62 @@ export async function ensureSingleModel(model) {
     }
   }
   return out;
+}
+
+function findOllamaBin() {
+  const local = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Ollama', 'ollama.exe');
+  if (local && fs.existsSync(local)) return local;
+  return 'ollama';
+}
+
+export function listLocalOllamaManifests() {
+  const baseDir = process.env.OLLAMA_MODELS || path.join(os.homedir(), '.ollama', 'models');
+  const libDir = path.join(baseDir, 'manifests', 'registry.ollama.ai', 'library');
+  const out = [];
+  if (!fs.existsSync(libDir)) return out;
+  try {
+    for (const modelDir of fs.readdirSync(libDir, { withFileTypes: true })) {
+      if (!modelDir.isDirectory()) continue;
+      const p = path.join(libDir, modelDir.name);
+      for (const tagFile of fs.readdirSync(p, { withFileTypes: true })) {
+        if (!tagFile.isFile()) continue;
+        let size = 0;
+        try {
+          const j = JSON.parse(fs.readFileSync(path.join(p, tagFile.name), 'utf8'));
+          size = (j.layers || []).reduce((acc, l) => acc + (Number(l.size) || 0), 0) + (Number(j.config?.size) || 0);
+        } catch {}
+        out.push({ name: `${modelDir.name}:${tagFile.name}`, size });
+      }
+    }
+  } catch {}
+  return out;
+}
+
+let startingOllama = null;
+export async function startOllamaDaemon() {
+  if (startingOllama) return startingOllama;
+  startingOllama = (async () => {
+    try { await oget('/api/tags'); return { ok: true, up: true, already: true }; } catch {}
+    const bin = findOllamaBin();
+    try {
+      resetOllamaBaseCache();
+      const escaped = bin.replace(/'/g, "''");
+      await new Promise((resolve, reject) => {
+        execFile('powershell.exe', [
+          '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command',
+          `Start-Process -FilePath '${escaped}' -ArgumentList 'serve' -WindowStyle Hidden`,
+        ], { windowsHide: true, timeout: 8000 }, (err) => (err ? reject(err) : resolve()));
+      });
+    } catch (e) {
+      throw new Error('Не удалось запустить ollama serve: ' + e.message);
+    }
+    for (let i = 0; i < 24; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      try { await oget('/api/tags'); return { ok: true, up: true }; } catch {}
+    }
+    return { ok: false, up: false };
+  })().finally(() => { startingOllama = null; });
+  return startingOllama;
 }
 
 // ---------- Ресурсы ----------
@@ -75,7 +196,9 @@ async function sample() {
     gpu = { name, usedMb: +used, totalMb: +tot, temp: +temp, util: +util };
   }
   const disks = [];
-  for (const p of new Set([path.parse(path.resolve(DATA)).root, path.parse(path.resolve(getSettings().projects_dir)).root])) {
+  let projRoot = path.parse(path.resolve(DATA)).root;
+  try { projRoot = path.parse(path.resolve(getSettings().projects_dir)).root; } catch {}
+  for (const p of new Set([path.parse(path.resolve(DATA)).root, projRoot])) {
     try { const s = fs.statfsSync(p); disks.push({ root: p, freeGb: +(s.bavail * s.bsize / 2 ** 30).toFixed(1) }); } catch {}
   }
   snap = {

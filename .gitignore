@@ -7,3 +7,8 @@ backups/
 .env
 .DS_Store
 Thumbs.db
+app/
+desktop/bin/
+desktop/obj/
+desktop-setup/bin/
+desktop-setup/obj/

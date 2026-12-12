@@ -27,7 +27,19 @@ export function budgetFor(s, toolsJson = '') {
   return Math.max(1024, ctx - Math.min(pred, Math.floor(ctx * 0.35)) - Math.ceil(toolsJson.length / 2.8) - 200);
 }
 
-export const modelOptions = (s) => ({ num_ctx: +s.num_ctx, temperature: +s.temperature, num_predict: +s.num_predict || -1 });
+// Дополнительные параметры Ollama: включаются по одному на странице «Параметры модели»
+export const EXTRA_PARAMS = { top_p: 'f', top_k: 'i', min_p: 'f', typical_p: 'f', repeat_penalty: 'f', repeat_last_n: 'i', presence_penalty: 'f', frequency_penalty: 'f', seed: 'i', mirostat: 'i', mirostat_tau: 'f', mirostat_eta: 'f', num_batch: 'i', num_thread: 'i', num_gpu: 'i', stop: 's' };
+export const extraOptions = (s) => {
+  let p = {}; try { p = JSON.parse(s.model_params || '{}'); } catch { return {}; }
+  const o = {};
+  for (const [k, t] of Object.entries(EXTRA_PARAMS)) {
+    const x = p[k]; if (!x || !x.on || x.value === '' || x.value == null) continue;
+    if (t === 's') { const arr = String(x.value).split('|').map((v) => v.replace(/\\n/g, '\n')).filter(Boolean); if (arr.length) o[k] = arr.slice(0, 8); }
+    else { const n = +x.value; if (Number.isFinite(n)) o[k] = t === 'i' ? Math.round(n) : n; }
+  }
+  return o;
+};
+export const modelOptions = (s) => ({ ...extraOptions(s), num_ctx: +s.num_ctx, temperature: +s.temperature, num_predict: +s.num_predict || -1 });
 
 export async function streamChat(body, { signal, onText, maxCont = 0 } = {}) {
   let msgs = body.messages, content = '', calls = [], final = null, ttft = null;

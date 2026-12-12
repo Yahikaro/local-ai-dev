@@ -1,13 +1,71 @@
 // Дополнительные маршруты API: чат, базы знаний, навыки, железо и профили.
-import { all, get, run, getSettings, setSetting, emit, DATA } from './db.mjs';
-import { oget, opost, pullStream } from './sys.mjs';
+import { all, get, run, getSettings, setSetting, emit, DATA, cleanupEphemeralChats } from './db.mjs';
+import { oget, opost, pullStream, startOllamaDaemon, unloadAllModels, listLocalOllamaManifests } from './sys.mjs';
 import * as hw from './hw.mjs';
 import * as kb from './kb.mjs';
 import { sendChat, stopChat, chatBusy, chatDir } from './chat.mjs';
 import path from 'node:path';
 import dns from 'node:dns/promises';
 import net from 'node:net';
-import { saveFile, removeFile, hasVision } from './attach.mjs';
+import fs from 'node:fs';
+import { saveFile, removeFile, hasVision, modelCaps } from './attach.mjs';
+import { captureProjectScreenshots } from './check.mjs';
+
+export function buildSkillsGuide(s = getSettings()) {
+  const ctx = +s.num_ctx || 8192;
+  const maxChars = Math.round(ctx * 4 * 0.15);
+  return {
+    model: s.model || 'qwen3:8b',
+    numCtx: ctx,
+    maxChars,
+    sections: [
+      {
+        title: 'Как работают навыки в разных режимах',
+        body: 'В режиме «Чат» навык выбирается вручную в верхней панели конкретного диалога — так можно переключать роль модели под задачу (редактор, ревьюер, переводчик). В режиме «Код» все включённые навыки с областью «Только код» или «Чат и код» автоматически добавляются в системную инструкцию каждого задания проекта.',
+      },
+      {
+        title: 'Бюджет контекста для вашей модели',
+        body: `При текущем контексте ${ctx} токенов (модель ${s.model || 'qwen3:8b'}) рекомендуется держать один навык в пределах ${maxChars} символов (около 15% окна контекста), чтобы у модели оставалось место под файлы проекта, историю шагов и ответ.`,
+      },
+      {
+        title: 'Что можно и чего нельзя использовать в инструкциях',
+        body: 'Пишите конкретные проверяемые правила: структура ответа, запреты, формат кода, чек-лист самопроверки. Не включайте навыки, рассчитанные на облачные среды Claude/Cursor с вызовами mcp__*, bash tool или computer_use — у локального агента свой набор инструментов (list_dir, read_file, write_file, edit_file, delete_file, search, run_command, check_project, inspect_visual, analyze_image, ask_user).',
+      },
+      {
+        title: 'Форматы импорта (SKILL.md и JSON)',
+        body: 'По ссылке HTTPS можно импортировать Markdown-файл SKILL.md с YAML-шапкой (поля name и description между строками ---) либо JSON-файл со списком объектов { name, description, instructions, scope }. Все скачанные навыки добавляются выключенными, чтобы вы могли проверить их текст перед включением.',
+      },
+    ],
+    formatMarkdown: '---\nname: Строгий ревьюер\ndescription: Проверяет код на баги и уязвимости\n---\nИщи реальные ошибки, гонки данных и проблемы экранирования. Для каждой укажи файл, строку и точное исправление.',
+    formatJson: '[\n  {\n    "name": "Конспект без воды",\n    "description": "Выжимка сути из длинных текстов",\n    "scope": "chat",\n    "instructions": "Выдели главную мысль в 2 предложениях, затем перечисли факты списком без вводных слов."\n  }\n]',
+    templates: [
+      {
+        name: 'Аудит вёрстки и доступности',
+        description: 'Проверяет контраст, клавиатурный фокус, мобильную ширину 375px и отсутствие визуальных штампов ИИ.',
+        scope: 'code',
+        instructions: 'Проверяй каждую страницу на ширине 375px и 1280px: ровно один h1, явный label у каждого поля, alt у всех изображений, видимый :focus-visible, рабочие состояния :hover и :active (150-220 мс), поддержка prefers-reduced-motion. После check_project вызывай inspect_visual, если доступна модель зрения.',
+      },
+      {
+        name: 'Модульный Vanilla JS без сборщика',
+        description: 'Держит файлы компактными (до 250 строк) с единым глобальным контрактом и защитой от XSS.',
+        scope: 'code',
+        instructions: 'Пиши чистый модульный JS/ESM без внешних пакетов и сборщиков. Каждый файл — не более 250 строк с одной зоной ответственности. Весь динамический текст перед вставкой в innerHTML экранируй функцией esc(). Все общие функции перечисляй в docs/PLAN.md.',
+      },
+      {
+        name: 'Технический писатель документации',
+        description: 'Составляет ясные README и инструкции для пользователя без воды и рекламных штампов.',
+        scope: 'both',
+        instructions: 'Пиши документацию простым русским языком: сначала в одном абзаце что делает проект, затем требования, пошаговый запуск, примеры использования и реальные ограничения. Не используй рекламные прилагательные, выдуманные метрики и длинные тире.',
+      },
+      {
+        name: 'Охотник за краевыми случаями',
+        description: 'Проверяет устойчивость форм, API и логики к действиям обычного пользователя.',
+        scope: 'both',
+        instructions: 'Проверь код на реальные бытовые сценарии поломки: двойной клик по кнопке отправки (блокировка повторного запроса), пустой ввод и пробелы, спецсимволы и кавычки в полях, заглавные буквы в email, обрыв сети или пустой ответ сервера.',
+      },
+    ],
+  };
+}
 
 export function install({ R, body, need }) {
   setTimeout(() => hw.syncModel(), 1500); setInterval(() => hw.syncModel(), 30000).unref();
@@ -20,11 +78,27 @@ export function install({ R, body, need }) {
     try {
       const tags = await oget('/api/tags');
       models = await Promise.all((tags.models || []).map(async (m) => {
-        const info = await hw.modelInfo(m.name, m.size), ctx = +s.num_ctx;
+        const [info, caps] = await Promise.all([hw.modelInfo(m.name, m.size), modelCaps(m.name)]), ctx = +s.num_ctx;
         return { name: m.name, size: m.size, params: m.details?.parameter_size, quant: m.details?.quantization_level, maxCtx: info.maxCtx,
+          vision: caps.vision, tools: caps.tools,
           now: hw.fit(m.size, info.kvPerTok, ctx, h), rec: hw.recommend(m.size, info, h) };
       }));
-    } catch (e) { ok = false; error = 'Ollama недоступен: ' + e.message; }
+    } catch (e) {
+      ok = false;
+      error = 'Ollama недоступна: ' + e.message;
+      const disk = listLocalOllamaManifests();
+      models = disk.map((m) => {
+        const ctx = +s.num_ctx;
+        const sizeGb = m.size / 2 ** 30;
+        const kvPerTok = Math.max(1024, sizeGb * 28 * 1024);
+        const isVis = /vl|vision|llava|minicpm-v|moondream|gemma3|gemma4/i.test(m.name);
+        return {
+          name: m.name, size: m.size, params: '', quant: 'на диске (Ollama выкл.)', maxCtx: 32768,
+          vision: isVis, tools: !/vl|llava|minicpm-v|moondream/i.test(m.name), offline: true,
+          now: hw.fit(m.size, kvPerTok, ctx, h), rec: hw.recommend(m.size, { kvPerTok, maxCtx: 32768 }, h),
+        };
+      });
+    }
     return { ok, error, hw: h, models, catalog: hw.catalogFor(h), active: s.model, profiles: hw.listProfiles() };
   });
   R('POST', '/api/hw/autotune', async (req) => { const b = await body(req); need(b.name, 'Нет имени модели'); const r = await hw.autotune(b.name); emit('change', { what: 'settings' }); return r; });
@@ -37,11 +111,15 @@ export function install({ R, body, need }) {
   R('DELETE', '/api/profiles/:id', (_q, _r, { id }) => { run('DELETE FROM profiles WHERE id=?', id); emit('change', { what: 'profiles' }); return { ok: true }; });
 
   // ---- чат ----
-  R('GET', '/api/chats', () => all('SELECT id,title,model,skill_id,kb_ids,updated_at FROM chats ORDER BY updated_at DESC LIMIT 200'));
+  R('GET', '/api/chats', () => all('SELECT id,title,model,skill_id,kb_ids,ephemeral,updated_at FROM chats ORDER BY updated_at DESC LIMIT 200'));
   R('POST', '/api/chats', async (req) => {
-    const b = await body(req), now = Date.now();
-    return { id: Number(run('INSERT INTO chats(title,model,skill_id,kb_ids,created_at,updated_at) VALUES(?,?,?,?,?,?)', 'Новый чат', b.model || '', b.skill_id || null, b.kb_ids || '', now, now).lastInsertRowid) };
+    const b = await body(req), now = Date.now(), eph = b.ephemeral ? 1 : 0;
+    const title = b.title ? String(b.title).slice(0, 120) : (eph ? 'Временный чат' : 'Новый чат');
+    const id = Number(run('INSERT INTO chats(title,model,skill_id,kb_ids,ephemeral,created_at,updated_at) VALUES(?,?,?,?,?,?,?)', title, b.model || '', b.skill_id || null, b.kb_ids || '', eph, now, now).lastInsertRowid);
+    emit('change', { what: 'chats' });
+    return { id, ephemeral: eph };
   });
+  R('DELETE', '/api/chats-ephemeral', () => ({ removed: cleanupEphemeralChats() }));
   R('GET', '/api/chats/:id', (_q, _r, { id }) => ({ chat: row('chats', id, 'Чат не найден'), busy: chatBusy(id), messages: all('SELECT * FROM chat_messages WHERE chat_id=? ORDER BY id', id) }));
   R('PUT', '/api/chats/:id', async (req, _r, { id }) => {
     row('chats', id, 'Чат не найден'); const b = await body(req);
@@ -54,7 +132,25 @@ export function install({ R, body, need }) {
   R('DELETE', '/api/chats/:id/attach/:name', (_q, _r, { id, name }) => { removeFile(chatDir(id), decodeURIComponent(name)); return { ok: true }; });
   R('POST', '/api/projects/:id/references', async (req, _r, { id }) => { const p = row('projects', id, 'Проект не найден'); const b = await body(req); need(b.name && b.data, 'Нужны имя и данные'); return saveFile(path.join(p.path, 'references'), b.name, b.data); });
   R('DELETE', '/api/projects/:id/references/:name', (_q, _r, { id, name }) => { const p = row('projects', id, 'Проект не найден'); removeFile(path.join(p.path, 'references'), decodeURIComponent(name)); return { ok: true }; });
-  R('GET', '/api/vision', async (req) => { const m = new URL(req.url, 'http://x').searchParams.get('model') || getSettings().model; return { model: m, vision: await hasVision(m) }; });
+  R('GET', '/api/vision', async (req) => {
+    const m = new URL(req.url, 'http://x').searchParams.get('model') || getSettings().model;
+    const caps = await modelCaps(m);
+    return { model: m, vision: caps.vision, tools: caps.tools, helper: getSettings().vision_model || '' };
+  });
+  R('GET', '/api/projects/:id/screenshots', (_q, _r, { id }) => {
+    row('projects', id, 'Проект не найден');
+    const dir = path.join(DATA, 'screenshots', String(id));
+    if (!fs.existsSync(dir)) return [];
+    return fs.readdirSync(dir).filter((f) => f.endsWith('.png')).map((f) => {
+      const st = fs.statSync(path.join(dir, f));
+      return { name: f, size: st.size, ts: st.mtimeMs, url: `/api/screenshots/${id}/${encodeURIComponent(f)}` };
+    }).sort((a, b) => b.ts - a.ts);
+  });
+  R('POST', '/api/projects/:id/screenshot', async (req, _r, { id }) => {
+    const p = row('projects', id, 'Проект не найден'), b = await body(req);
+    const shot = await captureProjectScreenshots(p.path, { projectId: id, page: b.page || 'index.html', viewport: b.viewport || 'desktop', theme: b.theme || 'dark' });
+    return { name: shot.fileName, url: `/api/screenshots/${id}/${encodeURIComponent(shot.fileName)}`, width: shot.width, height: shot.height, errors: shot.errors };
+  });
   R('POST', '/api/chats/:id/stop', (_q, _r, { id }) => { stopChat(id); return { ok: true }; });
 
   // ---- базы знаний ----
@@ -70,6 +166,7 @@ export function install({ R, body, need }) {
 
   // ---- навыки ----
   R('GET', '/api/skills', () => all('SELECT * FROM skills ORDER BY id'));
+  R('GET', '/api/skills/guide', () => buildSkillsGuide(getSettings()));
   const skillArgs = (b) => { need(b.name && String(b.name).trim() && b.instructions && String(b.instructions).trim(), 'Нужны название и инструкции'); return [String(b.name).trim().slice(0, 80), b.description || '', String(b.instructions), ['chat', 'code', 'both'].includes(b.scope) ? b.scope : 'both', b.kb_ids || '', b.enabled ? 1 : 0]; };
   // ---- статус модели ----
   R('GET', '/api/status', async () => {
@@ -77,6 +174,8 @@ export function install({ R, body, need }) {
     try { const t = await oget('/api/tags'); up = true; installed = (t.models || []).map((m) => m.name); loaded = ((await oget('/api/ps')).models || []).map((m) => m.name); } catch {}
     return { up, loaded, installed, active: s.model, has: installed.includes(s.model) };
   });
+  R('POST', '/api/ollama/start', async () => { const r = await startOllamaDaemon(); emit('change', { what: 'models' }); return r; });
+  R('POST', '/api/models/unload-others', async () => { const keep = getSettings().model, ps = await oget('/api/ps'); let n = 0; for (const m of ps.models || []) if (m.name !== keep) { await opost('/api/generate', { model: m.name, keep_alive: 0 }); n++; } emit('change', { what: 'models' }); return { unloaded: n }; });
   // ---- экспорт и импорт чатов ----
   const dumpChat = (c) => ({ title: c.title, model: c.model, created_at: c.created_at, updated_at: c.updated_at, messages: all('SELECT role,content,ts FROM chat_messages WHERE chat_id=? ORDER BY id', c.id) });
   R('GET', '/api/chats-export', () => ({ format: 'local-ai-dev-chats', version: 1, exported_at: Date.now(), chats: all('SELECT * FROM chats ORDER BY id').map(dumpChat) }));

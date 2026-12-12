@@ -68,15 +68,14 @@ if (Have ollama) {
   }
 }
 
-# --- ярлык ---
-Say "`n4. Ярлык" Green
-if (-not $DryRun) {
-  $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Local AI Dev.lnk'
-  $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
-  $s.TargetPath = "$env:WINDIR\System32\wscript.exe"; $s.Arguments = '"' + (Join-Path $root 'launch.vbs') + '"'
-  $s.WorkingDirectory = $root; $s.Description = 'Local AI Dev'; $s.Save()
-  Say 'Ярлык создан на рабочем столе.'
-} else { Say '  [проба] ярлык на рабочем столе' DarkGray }
+# --- нативное приложение и ярлык ---
+Say "`n4. Приложение и ярлык" Green
+if (-not (Test-Path (Join-Path $root 'app\LocalAIDev.exe'))) {
+  if (-not (Have dotnet)) { WingetInstall 'Microsoft.DotNet.SDK.10' '.NET SDK 10 (для сборки окна приложения)' | Out-Null }
+  if (-not $DryRun) { & (Join-Path $root 'build-desktop.ps1') } else { Say '  [проба] сборка app\LocalAIDev.exe' DarkGray }
+} else { Say 'Приложение уже собрано: app\LocalAIDev.exe' }
+if (-not $DryRun) { & (Join-Path $root 'install-shortcut.ps1') } else { Say '  [проба] ярлык на рабочем столе' DarkGray }
 
 Say "`nГотово. Запустите ярлык «Local AI Dev». Подбор модели и контекста под ваше железо: Настройки → Модели и железо." Green
 if (-not $DryRun -and (Ask 'Запустить приложение сейчас?')) { Start-Process wscript.exe ('"' + (Join-Path $root 'launch.vbs') + '"') }
+# tray.ps1 больше не нужен: значок в трее теперь встроен в LocalAIDev.exe

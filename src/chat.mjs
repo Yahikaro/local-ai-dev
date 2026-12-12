@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { all, get, run, getSettings, emit, log, DATA } from './db.mjs';
 import { build as buildFiles } from './attach.mjs';
-import { ensureSingleModel } from './sys.mjs';
+import { ensureSingleModel, unloadAllModels } from './sys.mjs';
 import { current } from './agent.mjs';
 import { kbContext } from './kb.mjs';
 import { streamChat, fitContext, budgetFor, modelOptions } from './llm.mjs';
@@ -41,14 +41,16 @@ export async function sendChat(chatId, text, files = []) {
       for (let i = 0; i < rows.length; i++) {
         const m = rows[i]; let fl = []; try { fl = JSON.parse(m.meta || '{}').files || []; } catch {}
         if (m.role === 'user' && fl.length) {
-          const b = await buildFiles(chatDir(chat.id), fl, model); // картинки только к последнему сообщению
+          const b = await buildFiles(chatDir(chat.id), fl, model, {
+            onStage: (_, msg) => { if (i === rows.length - 1) emit('chat', { chat_id: chat.id, text: `*(${msg})*` }); },
+          }); // картинки только к последнему сообщению
           if (i === rows.length - 1) { meta.notes = b.notes; hist.push({ role: 'user', content: m.content + (b.text ? '\n\n' + b.text : ''), ...(b.images.length ? { images: b.images } : {}) }); }
           else hist.push({ role: 'user', content: m.content + (b.text ? '\n\n' + b.text : '') });
         } else hist.push({ role: m.role, content: m.content });
       }
       const msgs = fitContext([{ role: 'system', content: system }, ...hist], budgetFor(s));
       if (!current.ctl) await ensureSingleModel(model);
-      const body = { model, messages: msgs, stream: true, keep_alive: '10m', options: modelOptions(s), think: s.think === 'off' ? false : s.think };
+      const body = { model, messages: msgs, stream: true, keep_alive: 0, options: modelOptions(s), think: s.think === 'off' ? false : s.think };
       const r = await streamChat(body, { signal: ac.signal, maxCont: +s.auto_continue || 0, onText: (t) => { reply = t; emit('chat', { chat_id: chat.id, text: t }); } });
       reply = r.content; meta.cont = r.stats.cont; meta.truncated = r.stats.truncated; meta.model = model;
       meta.tps = r.stats.evalNs ? +(r.stats.out / (r.stats.evalNs / 1e9)).toFixed(1) : null;
@@ -58,6 +60,7 @@ export async function sendChat(chatId, text, files = []) {
       else { log('error', 'chat: ' + (e.stack || e.message)); reply = reply || 'Ошибка: ' + e.message; meta.error = true; }
     } finally {
       active.delete(chat.id);
+      if (!current.ctl) await unloadAllModels().catch(() => {});
       run('INSERT INTO chat_messages(chat_id,ts,role,content,meta) VALUES(?,?,?,?,?)', chat.id, Date.now(), 'assistant', reply, JSON.stringify(meta));
       emit('chat', { chat_id: chat.id, done: true });
       emit('change', { what: 'chats' });
